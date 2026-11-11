@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+coverage/
+.scratch/
+docs/
+context/
+package-lock.json
+*.md

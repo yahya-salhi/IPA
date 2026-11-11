@@ -1,0 +1,21 @@
+import { z } from "zod";
+
+export const loginRequestSchema = z.object({
+  email: z.email(),
+  password: z.string().min(1),
+});
+
+export const sessionUserSchema = z.object({
+  id: z.uuid(),
+  email: z.email(),
+  displayName: z.string().min(1),
+  roles: z.array(z.string().min(1)).min(1),
+});
+
+export const authSessionSchema = z.object({
+  user: sessionUserSchema,
+});
+
+export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type SessionUser = z.infer<typeof sessionUserSchema>;
+export type AuthSession = z.infer<typeof authSessionSchema>;
