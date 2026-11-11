@@ -259,6 +259,7 @@ No runtime dependency is added without updating this section first — with a on
 | `@tanstack/react-query` v5 | Server state | Object syntax only (Section 4) |
 | `react-hook-form`, `@hookform/resolvers`, `zod` | Forms + validation | Zod schemas shared via `packages/contracts` |
 | `express` (+ `cookie-parser`, `cors`, `helmet`) | Application API | |
+| `pino` | Structured JSON logging with secret redaction | Secrets-safe logging requirement; redacts password/secret fields from request logs |
 | `jose` | Signed session tokens | `bcryptjs` for password hashing |
 | `drizzle-orm`, `postgres.js`, `drizzle-kit` | DB access + migrations | Section 9 rules |
 | `bullmq` | Redis queues (AI runs, ingestion jobs) | Underlying connection via its `ioredis` link |

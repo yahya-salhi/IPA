@@ -1,13 +1,13 @@
 import { z } from "zod";
 
 export const loginRequestSchema = z.object({
-  email: z.email(),
+  username: z.string().min(1).max(64),
   password: z.string().min(1),
 });
 
 export const sessionUserSchema = z.object({
   id: z.uuid(),
-  email: z.email(),
+  username: z.string().min(1),
   displayName: z.string().min(1),
   roles: z.array(z.string().min(1)).min(1),
 });
