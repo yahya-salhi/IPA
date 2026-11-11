@@ -16,6 +16,10 @@ After building any component — update this file with the component name, file 
 
 ---
 
+## Audit Note — 2026-11-11
+
+Documentation-sprint audit outcome: no Next.js-era entries exist; the registry is **empty by design** until the first component is built (ticket 03). From the first component onward, entries must follow `07-ui-rules.md` §6 (AI-Draft Visual Grammar), §11 (Accent Restraint) and `06-ui-tokens.md` (token classes only).
+
 ## Components
 
 _Empty. Components will be added here as they are built._
