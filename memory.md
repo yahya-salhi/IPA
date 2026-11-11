@@ -1,47 +1,45 @@
-# Memory — IPA Documentation Sprint (spec4 alignment)
+# Memory — Ticket 01: Pilot scope & privacy sign-off (via /architect)
 
 Last updated: 2026-11-11
 
 ## What was built
 
-The entire context layer for the Intelligent Pedagogical Assistant (IPA) was rewritten against `spec4.md` and the 19 approved tickets, section by section, with the developer approving every section before it was written:
-
-- `.scratch/pedagogical-ai-copilot/issues/` — 19 tickets (01–19) replacing the old 8; old ones deleted
-- `context/01-project-overview.md` (11 sections), `context/02-architecture.md` (8 sections), `context/03-code-standards.md` (15 sections, TS + Python), `context/04-library-docs.md` (10 sections), `context/05-build-plan.md` (9 sections: 19 tickets · 6 phases · 6 gates), `context/06-ui-tokens.md` (4 fixes: Vite path, threshold de-hard-coding, ticket-15 refs, 5th status tokens), `context/07-ui-rules.md` (12 sections incl. new AI-Draft Visual Grammar §6 and Accent Restraint §11)
-- `context/09-progress-tracker.md` — rebuilt around the 6 phases/6 gates with "deepen-on-activation" ticket steps, Context File Currency table, and an append-only Decision Register
-- `AGENTS.md` — fully de-contaminated (Job_pilot/InsForge/Next.js content removed); IPA identity, 11-step read order, Tech Stack Snapshot, Rules That Never Change (including the progress-tracker discipline)
+- **Architect session for ticket 01** → decisions aligned with the developer → approved implementation plan.
+- **Three pilot records created in `.scratch/pedagogical-ai-copilot/pilot/`:**
+  - `pilot-scope-signoff.md` — scope table (module Maintenance informatique + one cohort confirmed; duration/séances ⏳ pending documents), D-item dispositions, two sign-off blocks (Formateur + authority), pending-items register P-1/P-2/P-3.
+  - `privacy-retention-policy.md` v1.0 — **approved** with values: submissions / tutor conversations / evidence → cohort end + 12 months; curriculum + packs → until module deletion; audit log 5 years; backup expiry 3 months; access/rectification response 15 days. These are the ticket-18 configuration source, never hard-coded.
+  - `learner-notice.md` — approved French notice for Apprenants; displayed at ticket-16 activation; tutor line applies at ticket-17.
+- **Tracker updates** (`context/09-progress-tracker.md`): ticket 01 → 🔄 with done/pending Steps checklist; 5 new Decision Register entries; INPDP open item in Notes.
+- **Ticket file** (`issues/01-confirm-scope-and-privacy.md`): status → `in-progress — 4/6 criteria met`; met boxes ticked with dates.
 
 ## Decisions made
 
-All architecture/stack decisions are logged in `context/09-progress-tracker.md` → Decision Register (do not re-derive them here). Session-level working decisions:
-
-- Workflow: draft each section in chat as a blockquote → verify via question tool (approve / tweaks / redraft) → write to file → next. The developer expects this for every file.
-- `spec4.md` (`.scratch/pedagogical-ai-copilot/spec4.md`) is the single source of truth; it wins over every other document.
-- Tracker design: tickets stay one line until work starts, then expand into live Steps checklists; no session-log section (Decision Register + Current Position are enough).
-- Visual identity: "evolve, don't rebrand" — semantic color roles + dark sidebar kept; AI-draft grammar and accent restraint added as rules.
+- **Ticket 01 is staged, not faked:** only authority-independent work was done now; document-dependent confirmations stay honestly pending.
+- **The project lead acts as the centre's responsible authority in practice** — recorded explicitly in the policy and sign-off doc (not a §18.2 default, and not a legal conclusion).
+- **D-item split (approved):** D-01 confirmed · D-02 confirmed · D-05 confirmed in part (module yes; duration + first 3 séances pending docs) · D-06 approach confirmed, criterion values pending the real Guide d'Évaluation.
+- **Sequencing relaxation:** tickets 02 and 03 may start while ticket 01's P-1–P-3 stay open; ticket 01 closes at ticket-04 document upload. "No implementation on unconfirmed retention/thresholds" is unaffected (retention confirmed; thresholds gated to ticket 15).
+- **Pilot records location:** `.scratch/pedagogical-ai-copilot/pilot/` until ticket 03 establishes the monorepo, then move to `docs/`.
 
 ## Problems solved
 
-- Old AGENTS.md injected InsForge/Next.js instructions from a previous project (Job_pilot) — would have misdirected any agent; now countermanded explicitly ("No Next.js. No InsForge.") and all stale references removed.
-- Old files had hard-coded 80/50 status thresholds, cohort+12mo retention, and Qwen/Llama model defaults — all removed; thresholds/retention are configured (ticket 01 policy + versioned rules), model chosen in ticket 02 and never named in code or docs.
-- Old `instructor_only` content was embedded inside learner-facing pack payloads — now separated (referenced by ID, distinct repositories/response DTOs).
-- Old auth had an insecure `SESSION_SECRET` fallback — removed; startup fails fast.
-- Old build plan duplicated implementation notes that went stale — now lean slices referencing ticket files as the authoritative detail.
+- Ticket 01's "Blocked by: None" was materially false (needs official documents + a responsible authority). Resolved by staging with a named completion path instead of a premature sign-off.
+- The old spec2 retention proposal (cohort + 12 months) could not silently become behaviour — now adopted as an explicit institutional decision via the approved policy, and recorded as configuration for ticket 18.
 
 ## Current state
 
-- 10 of 11 docs current (see `09-progress-tracker.md` → Context File Currency): spec4, 01–07, 09, AGENTS.md.
-- `context/08-ui-registry.md` is the only stale file (⚠️ flagged in the tracker).
-- All 19 tickets: ⬜ Not started; all 6 gates: ⬜ Not reached. No code exists yet — nothing has been implemented.
-- Nothing is blocked; ticket 01 and the 08 audit may both start at any time.
+- **Ticket 01: 4/6 criteria met.** Partial: scope sign-off (duration + séances). Pending: Guide d'Évaluation criteria. All gated on the official documents (arrive at ticket-04 upload).
+- **Open compliance item:** INPDP declaration/authorization check + legal retention of training results — to confirm with the centre's administration before go-live (policy §10, tracker Notes).
+- **Name placeholders `[À compléter]`** in 4 sign-off spots await the developer's name/role.
+- Documentation sprint item **08-ui-registry.md audit/rewrite** still pending. Nothing blocked.
 
 ## Next session starts with
 
-1. Read `memory.md`, then `AGENTS.md` → read order (spec4 first).
-2. Audit `context/08-ui-registry.md` for staleness; rewrite it the same section-by-section way — it must absorb the AI-Draft Visual Grammar (07 §6) and Accent Restraint Rules (07 §11).
-3. After writing 08, update `09-progress-tracker.md` (Documentation Sprint + Context File Currency) per the AGENTS.md rule.
-4. Then the first real ticket: **01 — Confirm pilot scope and privacy/retention rules** (nothing blocks it).
+1. Run `/remember restore`, check tracker Current Position.
+2. Pick next work: **ticket 02** (hardware gate) or **ticket 03** (foundation) — both unblocked — or the **08-ui-registry audit** (documentation sprint).
+3. If the developer gives their name/role → fill the 4 `[À compléter]` placeholders in the pilot records (one edit pass).
 
 ## Open questions
 
-- None blocking. Possible check when touching 08: whether old registry entries reference components/paths from the Next.js-era design that need renaming to the `apps/web` layout.
+- Does the pilot's processing require an INPDP declaration/authorization? (developer confirms with centre administration)
+- Do training results carry a legal retention obligation beyond the approved 12-months-after-cohort value?
+- When do the official documents (PDM, Guide Pédagogique, Guide d'Évaluation) become available? (drives P-1/P-2/P-3 closure)
