@@ -144,12 +144,21 @@ export async function updateSubject(
   }
 }
 
-/** postgres unique-violation check (SQLSTATE 23505) without importing driver error classes. */
+/** postgres unique-violation check (SQLSTATE 23505) through any driver wrapper. */
 function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "23505"
-  );
+  return hasPostgresCode(error, "23505");
+}
+
+function hasPostgresCode(error: unknown, code: string): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (typeof current !== "object" || current === null) {
+      return false;
+    }
+    if ((current as { code?: unknown }).code === code) {
+      return true;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }

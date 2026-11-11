@@ -42,11 +42,9 @@ export function validate(schemas: ValidationSchemas): RequestHandler {
       return;
     }
 
-    for (const key of ["body", "params", "query"] as const) {
-      if (key in parsed) {
-        (req as unknown as Record<typeof key, unknown>)[key] = parsed[key];
-      }
-    }
+    // Express 5 exposes req.query through a read-only getter — parsed values go
+    // to req.validated instead of overwriting the raw request fields.
+    req.validated = parsed;
     next();
   };
 }

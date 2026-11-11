@@ -8,6 +8,7 @@ declare module "express-serve-static-core" {
     id: string;
     log: Logger;
     session?: SessionClaims;
+    validated?: Partial<Record<"body" | "params" | "query", unknown>>;
   }
 }
 

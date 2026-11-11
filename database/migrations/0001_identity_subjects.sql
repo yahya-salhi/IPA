@@ -1,8 +1,7 @@
 -- 0001_identity_subjects.sql
 -- Identity, roles, subjects and the audit log (ticket 03 baseline).
 -- Hand-written: numbered, append-only (code-standards §7). Never edit once applied.
-
-BEGIN;
+-- No BEGIN/COMMIT here: the migration runner already wraps each file in a transaction.
 
 CREATE TABLE users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -61,5 +60,3 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER audit_events_append_only
   BEFORE UPDATE OR DELETE ON audit_events
   FOR EACH ROW EXECUTE FUNCTION prevent_audit_mutation();
-
-COMMIT;

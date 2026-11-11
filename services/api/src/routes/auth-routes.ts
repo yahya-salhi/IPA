@@ -17,7 +17,7 @@ export function makeAuthRouter(deps: AppDeps): Router {
 
   router.post("/login", validate({ body: loginRequestSchema }), async (req, res, next) => {
     try {
-      const body = req.body as LoginRequest;
+      const body = req.validated?.body as LoginRequest;
       const claims = await authenticate(deps.db, body.username, body.password);
       if (!claims) {
         // Same envelope for unknown username and wrong password — no enumeration.

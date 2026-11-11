@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readdir, readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import postgres from "postgres";
 import { loadEnv } from "../src/env.js";
@@ -8,29 +8,42 @@ import { loadEnv } from "../src/env.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.resolve(here, "../../../database/migrations");
 
-const env = loadEnv();
-const sql = postgres(env.DATABASE_URL, { max: 1 });
+/** Applies every not-yet-applied migration in order; returns the applied filenames. */
+export async function applyMigrations(client: postgres.Sql): Promise<string[]> {
+  await client`CREATE TABLE IF NOT EXISTS schema_migrations (
+    filename text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+  )`;
 
-await sql`CREATE TABLE IF NOT EXISTS schema_migrations (
-  filename text PRIMARY KEY,
-  applied_at timestamptz NOT NULL DEFAULT now()
-)`;
+  const applied = new Set(
+    (await client`SELECT filename FROM schema_migrations`).map((row) => row.filename),
+  );
+  const files = (await readdir(migrationsDir)).filter((name) => name.endsWith(".sql")).sort();
 
-const applied = new Set(
-  (await sql`SELECT filename FROM schema_migrations`).map((row) => row.filename),
-);
-const files = (await readdir(migrationsDir)).filter((name) => name.endsWith(".sql")).sort();
-
-for (const file of files) {
-  if (applied.has(file)) {
-    continue;
+  const appliedNow: string[] = [];
+  for (const file of files) {
+    if (applied.has(file)) {
+      continue;
+    }
+    const content = await readFile(path.join(migrationsDir, file), "utf8");
+    await client.begin(async (tx) => {
+      await tx.unsafe(content);
+      await tx`INSERT INTO schema_migrations (filename) VALUES (${file})`;
+    });
+    appliedNow.push(file);
   }
-  const content = await readFile(path.join(migrationsDir, file), "utf8");
-  await sql.begin(async (tx) => {
-    await tx.unsafe(content);
-    await tx`INSERT INTO schema_migrations (filename) VALUES (${file})`;
-  });
-  console.log(`applied ${file}`);
+  return appliedNow;
 }
 
-await sql.end();
+const invokedDirectly =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (invokedDirectly) {
+  const env = loadEnv();
+  const client = postgres(env.DATABASE_URL, { max: 1 });
+  const applied = await applyMigrations(client);
+  for (const file of applied) {
+    console.log(`applied ${file}`);
+  }
+  await client.end();
+}

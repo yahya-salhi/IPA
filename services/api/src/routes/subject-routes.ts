@@ -30,7 +30,7 @@ export function makeSubjectRouter(deps: AppDeps): Router {
 
   router.get("/", validate({ query: listQuerySchema }), async (req, res, next) => {
     try {
-      const query = req.query as unknown as { limit: number; offset: number };
+      const query = req.validated?.query as { limit: number; offset: number };
       const subjectsList = await subjectsService.listSubjects(deps.db, query);
       res.status(200).json(subjectListResponseSchema.parse({ subjects: subjectsList }));
     } catch (error) {
@@ -40,7 +40,7 @@ export function makeSubjectRouter(deps: AppDeps): Router {
 
   router.post("/", validate({ body: subjectCreateInputSchema }), async (req, res, next) => {
     try {
-      const input = req.body as SubjectCreateInput;
+      const input = req.validated?.body as SubjectCreateInput;
       const created = await subjectsService.createSubject(deps.db, requireSession(req), input);
       res.status(201).json(subjectSchema.parse(created));
     } catch (error) {
@@ -50,7 +50,7 @@ export function makeSubjectRouter(deps: AppDeps): Router {
 
   router.get("/:subjectId", validate({ params: subjectParamsSchema }), async (req, res, next) => {
     try {
-      const { subjectId } = req.params as { subjectId: string };
+      const { subjectId } = req.validated?.params as { subjectId: string };
       const subject = await subjectsService.getSubject(deps.db, subjectId);
       res.status(200).json(subjectSchema.parse(subject));
     } catch (error) {
@@ -63,8 +63,8 @@ export function makeSubjectRouter(deps: AppDeps): Router {
     validate({ params: subjectParamsSchema, body: subjectUpdateInputSchema }),
     async (req, res, next) => {
       try {
-        const { subjectId } = req.params as { subjectId: string };
-        const input = req.body as SubjectUpdateInput;
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const input = req.validated?.body as SubjectUpdateInput;
         const updated = await subjectsService.updateSubject(
           deps.db,
           requireSession(req),
