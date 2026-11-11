@@ -1,0 +1,82 @@
+import { Router } from "express";
+import { z } from "zod";
+import {
+  subjectCreateInputSchema,
+  subjectListResponseSchema,
+  subjectSchema,
+  subjectUpdateInputSchema,
+  type SubjectCreateInput,
+  type SubjectUpdateInput,
+} from "@ipa/contracts";
+import * as subjectsService from "../services/subjects-service.js";
+import { requireAuth, requireRole, requireSession } from "../http/session.js";
+import { validate } from "../http/validation.js";
+import type { AppDeps } from "../app-deps.js";
+
+const subjectParamsSchema = z.object({ subjectId: z.uuid() });
+
+const listQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export function makeSubjectRouter(deps: AppDeps): Router {
+  const router = Router();
+
+  // Authorization first (fixed middleware order): the role check runs before
+  // any resource lookup, so a 403 never reveals whether a subject exists.
+  router.use(requireAuth(deps.env));
+  router.use(requireRole("formateur")); // apprenant access to subjects comes with ticket 16
+
+  router.get("/", validate({ query: listQuerySchema }), async (req, res, next) => {
+    try {
+      const query = req.query as unknown as { limit: number; offset: number };
+      const subjectsList = await subjectsService.listSubjects(deps.db, query);
+      res.status(200).json(subjectListResponseSchema.parse({ subjects: subjectsList }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/", validate({ body: subjectCreateInputSchema }), async (req, res, next) => {
+    try {
+      const input = req.body as SubjectCreateInput;
+      const created = await subjectsService.createSubject(deps.db, requireSession(req), input);
+      res.status(201).json(subjectSchema.parse(created));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:subjectId", validate({ params: subjectParamsSchema }), async (req, res, next) => {
+    try {
+      const { subjectId } = req.params as { subjectId: string };
+      const subject = await subjectsService.getSubject(deps.db, subjectId);
+      res.status(200).json(subjectSchema.parse(subject));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch(
+    "/:subjectId",
+    validate({ params: subjectParamsSchema, body: subjectUpdateInputSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.params as { subjectId: string };
+        const input = req.body as SubjectUpdateInput;
+        const updated = await subjectsService.updateSubject(
+          deps.db,
+          requireSession(req),
+          subjectId,
+          input,
+        );
+        res.status(200).json(subjectSchema.parse(updated));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  return router;
+}

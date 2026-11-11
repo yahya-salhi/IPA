@@ -13,7 +13,7 @@ const ROLE_APPRENANT = "apprenant";
 
 const seedInputSchema = z.object({
   name: z.string().trim().min(1),
-  username: z.string().trim().min(3).max(64),
+  username: z.string().trim().min(3).max(64).toLowerCase(),
   password: z.string().min(12),
 });
 

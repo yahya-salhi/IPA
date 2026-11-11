@@ -1,0 +1,38 @@
+import express from "express";
+import helmet from "helmet";
+import cookieParser from "cookie-parser";
+import { requestContext } from "./http/request-context.js";
+import { errorEnvelope, errorMiddleware } from "./http/errors.js";
+import { makeAuthRouter } from "./routes/auth-routes.js";
+import { makeSubjectRouter } from "./routes/subject-routes.js";
+import { makeHealthRouter } from "./routes/health-routes.js";
+import type { AppDeps } from "./app-deps.js";
+
+export function createApp(deps: AppDeps): express.Express {
+  const app = express();
+
+  app.disable("x-powered-by");
+  if (deps.env.NODE_ENV === "production") {
+    // behind the compose nginx reverse proxy
+    app.set("trust proxy", 1);
+  }
+
+  // Fixed middleware order (code-standards §5): security headers, cookies, body
+  // parsing, then request-id → logging; auth/authorization/validation live on routers.
+  app.use(helmet());
+  app.use(cookieParser());
+  app.use(express.json({ limit: "100kb" }));
+  app.use(requestContext(deps.logger));
+
+  app.use("/api/auth", makeAuthRouter(deps));
+  app.use("/api/subjects", makeSubjectRouter(deps));
+  app.use("/api", makeHealthRouter(deps));
+
+  app.use((req, res) => {
+    res.status(404).json(errorEnvelope("NOT_FOUND", req.id, "Ressource introuvable.", []));
+  });
+
+  app.use(errorMiddleware());
+
+  return app;
+}
