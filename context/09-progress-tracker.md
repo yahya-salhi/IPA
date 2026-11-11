@@ -6,9 +6,9 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Position
 
-- **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten; `AGENTS.md` rewritten; this tracker rebuilt
-- **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `pilot/pilot-scope-signoff.md` §5)
-- **⬜ Next:** tickets **02** and **03** (may start now) · documentation sprint item **08-ui-registry.md audit/rewrite**
+- **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten + **08 audit closed** (empty-by-design outcome); `AGENTS.md` rewritten; this tracker rebuilt
+- **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 documents in `pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for **server access**
+- **⬜ Next:** ticket **03 — Local foundation** (may start now)
 - **⛔ Blocked:** — (nothing)
 
 *Last updated: 2026-11-11*
@@ -37,7 +37,16 @@ Gates: ⬜ Not reached · 🔄 In progress · ✅ Passed (date + evidence requir
   - ⬜ Confirm duration (300 h ?) against the PDM and designate the first 3 séances — at ticket-04 document upload (P-1, P-2)
   - ⬜ Extract Guide d'Évaluation criteria → `pilot/guide-evaluation-criteria.md` for ticket-15 threshold configuration (P-3)
   - ⬜ INPDP verification with the centre's administration before go-live (open item, policy §10)
-- ⬜ **02 · Hardware gate & model selection** *(parallel with 03)*
+- 🔄 **02 · Hardware gate & model selection** *(prep complete — execution waits for server access; parallel with 03)*
+  - ✅ Benchmark plan approved — Q4_K_M target quantization, Ollama primary / vLLM escalation, latency & quality thresholds per workflow, cloud adapter out-of-scope per privacy policy §9 (`pilot/hardware-gate/benchmark-plan.md`)
+  - ✅ Candidate shortlist approved — Tier S/M/L inference candidates + embedding-model candidates, licence pre-screen; pruned after the hardware report (`candidate-shortlist.md`)
+  - ✅ Benchmark task set spec approved — synthetic French mini-PDM, generation schemas, French-quality prompts, §6.3 tutor scenarios (`benchmark-task-set.md`; actual fixtures written at execution)
+  - ✅ Hardware report template ready — to fill **on the pilot server itself** (`hardware-report.md`)
+  - ✅ Decision skeleton ready — evidence table + gate checklist; selection without rows is invalid (`model-selection.md`)
+  - ⬜ Fill hardware report on the centre's server (needs server access)
+  - ⬜ Prune shortlist to the fitted tier(s); run benchmarks per plan §5–§6 (needs server access)
+  - ⬜ Verify licences at benchmark time; record evidence rows
+  - ⬜ Record the decision in `model-selection.md` → unlocks ticket 06
 - ⬜ **03 · Local foundation**
 
 **🚦 Gate 1 — ⬜ Not reached**
@@ -124,7 +133,7 @@ Evidence: —
 - ✅ `01-project-overview.md`, `02-architecture.md`, `03-code-standards.md`, `04-library-docs.md`, `05-build-plan.md`, `06-ui-tokens.md`, `07-ui-rules.md`
 - ✅ `AGENTS.md` rewritten (InsForge/Next.js removed; IPA stack, read order, tracker discipline)
 - ✅ `09-progress-tracker.md` — rebuilt around the 6 phases / 6 gates
-- ⬜ `08-ui-registry.md` — audit for staleness, then rewrite (must absorb §6 AI-draft grammar + §11 accent restraint from `07-ui-rules.md`)
+- ✅ `08-ui-registry.md` — audit closed 2026-11-11: no stale Next.js-era entries exist; the registry stays **empty by design** until the first component is built (ticket 03), after which entries follow `07-ui-rules.md` §6 + §11 and `06-ui-tokens.md` token classes
 
 ---
 
@@ -140,7 +149,7 @@ Evidence: —
 | `context/05-build-plan.md` | ✅ Current |
 | `context/06-ui-tokens.md` | ✅ Current |
 | `context/07-ui-rules.md` | ✅ Current |
-| `context/08-ui-registry.md` | ⚠️ Stale — pending audit/rewrite |
+| `context/08-ui-registry.md` | ✅ Current — empty by design until first component (audit note in file) |
 | `context/09-progress-tracker.md` | ✅ Current (this file) |
 | `AGENTS.md` | ✅ Current |
 
@@ -162,6 +171,8 @@ Evidence: —
 - 2026-11-11 · Retention values adopted: submissions / tutor conversations / evidence → cohort end + 12 months; curriculum + packs → until module deletion; audit log 5 years; backup expiry 3 months; access/rectification response 15 days. Configured in ticket 18, never hard-coded.
 - 2026-11-11 · Sequencing relaxation: tickets 02 and 03 may start while ticket 01's document-dependent items (P-1–P-3) stay open; ticket 01 closes at ticket-04 document upload. The "no implementation on unconfirmed retention/thresholds" rule is unaffected (retention confirmed; thresholds gated to ticket 15).
 - 2026-11-11 · Pilot sign-off records live in `.scratch/pedagogical-ai-copilot/pilot/` until ticket 03 establishes the monorepo, then move to `docs/`.
+- 2026-11-11 · 08-ui-registry audit closed with an **empty-by-design** outcome — no components exist yet; the registry absorbs 07 §6 (AI-Draft Visual Grammar) + §11 (Accent Restraint) at the first component build (ticket 03).
+- 2026-11-11 · Ticket 02 prep complete: benchmark plan (Q4_K_M target · Ollama primary / vLLM escalation · cloud adapter out-of-scope per privacy policy §9, possible later only under explicit institutional approval — never automatic fallback), tiered candidate shortlist + embedding candidates, synthetic-French task set spec, hardware report template, decision skeleton — all in `.scratch/pedagogical-ai-copilot/pilot/hardware-gate/`. Execution (measurements, benchmarks, licence verification) waits for server access; the selected model's name lives only in the decision record and versioned configuration, never hardcoded in code.
 
 ---
 
