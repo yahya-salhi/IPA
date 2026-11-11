@@ -5,7 +5,7 @@ Last updated: 2026-11-11
 ## What was built
 
 - **Architect session for ticket 01** → decisions aligned with the developer → approved implementation plan.
-- **Three pilot records created in `.scratch/pedagogical-ai-copilot/pilot/`:**
+- **Three pilot records created — now in `docs/pilot/` (moved at ticket-03 monorepo setup):**
   - `pilot-scope-signoff.md` — scope table (module Maintenance informatique + one cohort confirmed; duration/séances ⏳ pending documents), D-item dispositions, two sign-off blocks (Formateur + authority), pending-items register P-1/P-2/P-3.
   - `privacy-retention-policy.md` v1.0 — **approved** with values: submissions / tutor conversations / evidence → cohort end + 12 months; curriculum + packs → until module deletion; audit log 5 years; backup expiry 3 months; access/rectification response 15 days. These are the ticket-18 configuration source, never hard-coded.
   - `learner-notice.md` — approved French notice for Apprenants; displayed at ticket-16 activation; tutor line applies at ticket-17.
@@ -18,7 +18,7 @@ Last updated: 2026-11-11
 - **The project lead acts as the centre's responsible authority in practice** — recorded explicitly in the policy and sign-off doc (not a §18.2 default, and not a legal conclusion).
 - **D-item split (approved):** D-01 confirmed · D-02 confirmed · D-05 confirmed in part (module yes; duration + first 3 séances pending docs) · D-06 approach confirmed, criterion values pending the real Guide d'Évaluation.
 - **Sequencing relaxation:** tickets 02 and 03 may start while ticket 01's P-1–P-3 stay open; ticket 01 closes at ticket-04 document upload. "No implementation on unconfirmed retention/thresholds" is unaffected (retention confirmed; thresholds gated to ticket 15).
-- **Pilot records location:** `.scratch/pedagogical-ai-copilot/pilot/` until ticket 03 establishes the monorepo, then move to `docs/`.
+- **Pilot records location:** now `docs/pilot/` (moved at ticket-03 monorepo setup).
 
 ## Problems solved
 
@@ -30,12 +30,12 @@ Last updated: 2026-11-11
 - **Ticket 01: 4/6 criteria met.** Partial: scope sign-off (duration + séances). Pending: Guide d'Évaluation criteria. All gated on the official documents (arrive at ticket-04 upload).
 - **Open compliance item:** INPDP declaration/authorization check + legal retention of training results — to confirm with the centre's administration before go-live (policy §10, tracker Notes).
 - **Name placeholders `[À compléter]`** in 4 sign-off spots await the developer's name/role.
-- Documentation sprint item **08-ui-registry.md audit/rewrite** still pending. Nothing blocked.
+- Documentation sprint: **08-ui-registry audit closed** (empty-by-design outcome). Nothing blocked.
 
 ## Next session starts with
 
 1. Run `/remember restore`, check tracker Current Position.
-2. Pick next work: **ticket 02** (hardware gate) or **ticket 03** (foundation) — both unblocked — or the **08-ui-registry audit** (documentation sprint).
+2. Pick next work: **ticket 03** (foundation — in progress) or **ticket 02 execution** (waits for server access).
 3. If the developer gives their name/role → fill the 4 `[À compléter]` placeholders in the pilot records (one edit pass).
 
 ## Open questions

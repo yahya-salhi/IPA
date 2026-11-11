@@ -12,7 +12,7 @@ The fixed, repeatable task set every candidate model faces under the benchmark p
 ## 2. File layout
 
 ```text
-pilot/hardware-gate/task-set/
+docs/pilot/hardware-gate/task-set/
 ├── README.md                  # how to run the set
 ├── golden/
 │   ├── mini-pdm.md            # synthetic 3-page French programme document

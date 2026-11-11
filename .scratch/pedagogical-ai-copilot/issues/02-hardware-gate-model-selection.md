@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Confirm pilot scope and privacy/retention rules.
 
-**Status:** in-progress — prep complete (5/5 documents in `pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for server access
+**Status:** in-progress — prep complete (5/5 documents in `docs/pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for server access
 
 - [ ] Hardware report records CPU/cores, RAM available after OS/services, GPU model and VRAM (if any), storage capacity/speed, expected concurrent requests, and acceptable latency for extraction, generation and tutor interaction. *(Template ready — to fill on the pilot server itself)*
 - [ ] Candidate models are benchmarked with the target quantization and serving runtime on representative pilot tasks, measuring French quality, structured output, latency and concurrency. *(Shortlist + task set + thresholds ready — runs need server access)*

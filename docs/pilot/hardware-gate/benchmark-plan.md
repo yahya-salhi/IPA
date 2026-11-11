@@ -1,6 +1,6 @@
 # Benchmark Plan — Hardware Gate & Model Selection (Ticket 02)
 
-**References:** `spec4.md` §11.1–§11.4 · ticket 02 · `.scratch/pedagogical-ai-copilot/pilot/`
+**References:** `spec4.md` §11.1–§11.4 · ticket 02 · `docs/pilot/`
 **Date:** 2026-11-11 · **Status:** Approved by project lead
 
 ---
