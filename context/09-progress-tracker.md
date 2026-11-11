@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Position
 
 - **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten; `AGENTS.md` rewritten; this tracker rebuilt
-- **🔄 In progress:** — (nothing currently active)
-- **⬜ Next (either may start):** ticket **01 — Confirm pilot scope and privacy/retention rules** · documentation sprint item **08-ui-registry.md audit/rewrite**
+- **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `pilot/pilot-scope-signoff.md` §5)
+- **⬜ Next:** tickets **02** and **03** (may start now) · documentation sprint item **08-ui-registry.md audit/rewrite**
 - **⛔ Blocked:** — (nothing)
 
 *Last updated: 2026-11-11*
@@ -29,7 +29,14 @@ Gates: ⬜ Not reached · 🔄 In progress · ✅ Passed (date + evidence requir
 
 **Goal:** operating assumptions confirmed; capacity measured and model chosen from evidence; an operable monorepo with auth. *(02 ∥ 03 run in parallel after 01.)*
 
-- ⬜ **01 · Pilot scope & privacy sign-off**
+- 🔄 **01 · Pilot scope & privacy sign-off**
+  - ✅ Scope document created & partially signed off — module Maintenance informatique, one operational cohort (D-01 confirmed), Formateur-first AI (D-02 confirmed); duration & first 3 séances pending official documents (`.scratch/pedagogical-ai-copilot/pilot/pilot-scope-signoff.md`)
+  - ✅ D-01, D-02, D-05, D-06 recorded per spec §18 (D-05 partial · D-06 approach confirmed, values pending) — see Decision Register
+  - ✅ Privacy/retention policy **approved by the responsible authority (in practice)** — `pilot/privacy-retention-policy.md` v1.0; its values are the ticket-18 configuration source, never hard-coded
+  - ✅ Learner notice drafted and approved — `pilot/learner-notice.md`
+  - ⬜ Confirm duration (300 h ?) against the PDM and designate the first 3 séances — at ticket-04 document upload (P-1, P-2)
+  - ⬜ Extract Guide d'Évaluation criteria → `pilot/guide-evaluation-criteria.md` for ticket-15 threshold configuration (P-3)
+  - ⬜ INPDP verification with the centre's administration before go-live (open item, policy §10)
 - ⬜ **02 · Hardware gate & model selection** *(parallel with 03)*
 - ⬜ **03 · Local foundation**
 
@@ -150,9 +157,15 @@ Evidence: —
 - 2026-11-11 · Sequencing: ticket 13 never waits for AI infrastructure; support board (15) before learner workspace (16), with no tutor dependency.
 - 2026-11-11 · Visual identity: evolve, not rebrand — semantic color roles and dark sidebar kept; AI-draft visual grammar + accent restraint added to `07-ui-rules.md`.
 - 2026-11-11 · Express guards replace Next.js server guards; insecure `SESSION_SECRET` fallback removed.
+- 2026-11-11 · Ticket 01 dispositions: D-01 and D-02 **confirmed** (positive choices, beyond §18.2 defaults); D-05 confirmed in part (module Maintenance informatique yes; duration + first 3 séances pending official documents); D-06 approach confirmed, criterion values pending the real Guide d'Évaluation.
+- 2026-11-11 · The project lead acts as the centre's **responsible authority in practice** for the pilot; privacy/retention policy v1.0 and learner notice approved on that basis (records: `.scratch/pedagogical-ai-copilot/pilot/`).
+- 2026-11-11 · Retention values adopted: submissions / tutor conversations / evidence → cohort end + 12 months; curriculum + packs → until module deletion; audit log 5 years; backup expiry 3 months; access/rectification response 15 days. Configured in ticket 18, never hard-coded.
+- 2026-11-11 · Sequencing relaxation: tickets 02 and 03 may start while ticket 01's document-dependent items (P-1–P-3) stay open; ticket 01 closes at ticket-04 document upload. The "no implementation on unconfirmed retention/thresholds" rule is unaffected (retention confirmed; thresholds gated to ticket 15).
+- 2026-11-11 · Pilot sign-off records live in `.scratch/pedagogical-ai-copilot/pilot/` until ticket 03 establishes the monorepo, then move to `docs/`.
 
 ---
 
 ## Notes
 
 - *(free-form observations, pitfalls, environment quirks — newest last)*
+- 2026-11-11 · Open compliance item (privacy policy §10): confirm with the centre's administration whether the pilot's processing requires an INPDP declaration/authorization, and whether training results carry a legal retention obligation — both before pilot go-live.
