@@ -1,0 +1,11 @@
+# Local development overrides — auto-loaded by `docker compose` alongside
+# docker-compose.yml. Contains no secrets (ports only).
+#
+# Publishes postgres on the host's loopback only (127.0.0.1) so the local
+# `npm run dev:api` workflow (tsx watch on the host, see README § Development)
+# can reach the same database the compose stack uses. Binding to 127.0.0.1
+# keeps the database invisible on the LAN — never change this to 0.0.0.0.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:55432:5432"

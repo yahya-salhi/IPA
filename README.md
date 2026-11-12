@@ -72,14 +72,33 @@ them (git-ignored).
 
 ## Development
 
-```
-npm install              # workspace install
-npm run dev:api          # Express on :3000 (tsx watch)
-npm run dev:web          # Vite on :5173, /api proxied to :3000
-npm test                 # API suite (spins up a disposable postgres container)
-npm run lint             # ESLint
-npm run format           # Prettier
-```
+The compose stack is also the local development database: the
+`docker-compose.override.yml` publishes postgres on the host's loopback only
+(`127.0.0.1:55432` — never exposed on the LAN).
+
+1. **Configure once** — copy `services/api/.env.example` to `services/api/.env`
+   and set `DATABASE_URL` with the same credentials as the root `.env`
+   (password included; the file is git-ignored).
+2. **Start** — the postgres container must be running:
+
+   ```
+   docker compose up -d postgres
+   npm run dev:api          # Express on :3000 (tsx watch, hot reload)
+   npm run dev:web          # Vite on :5173, /api proxied to :3000
+   ```
+
+   `dev:api` loads the root `.env` first, then `services/api/.env` (its
+   `DATABASE_URL` wins), and validates everything fail-fast at startup.
+
+3. **Checks** (no dev database needed — the test suite spins up its own
+   disposable postgres container):
+
+   ```
+   npm test                 # API suite
+   npm run lint             # ESLint
+   npm run format           # Prettier
+   ```
+
 
 ## Security notes
 
