@@ -8,6 +8,7 @@ Last updated: 2026-11-12 (~15:00)
 - **Design mockups committed `db3a57a`** — 5 new + 1 updated PNG in `context/designs/` (the Round D references).
 - **Demo loop executed end to end (Gate 1 evidence)** — `compose up` healthy in enforced order; seeded sign-in through nginx (`:8080`) → httpOnly cookie **without** Secure on plain HTTP; `/api/auth/me` 200; subject MAIN-INFO created (201, contract shape) and listed; unauthenticated GET/POST → 401 French `UNAUTHENTICATED` envelope + `request_id`; wrong password → identical 401; backup `storage/backups/ipa_20261112_143240.dump` → `compose down -v` → fresh `up` (0 subjects) → restore → subject back with **identical id and timestamps**, re-listed through the API.
 - **Close-out committed `82c3ddc`** — ticket 03 file all 8 criteria checked + status done; first `context/08-ui-registry.md` entries (FormateurLayout, LoginPage, SubjectListPage, SubjectFormPage, StubPage + Shared Vocabulary section with exact token classes); tracker: ticket 03 ✅, **Gate 1 ✅ PASSED (2026-11-12)**, decision register + notes updated.
+- **Mockups anchored `d05e7b4`** — all 6 `context/designs/` PNGs reviewed; registry gains a "Design References" section: mockup→ticket map, spec4 conflicts to never build (role tabs, email login, SSO, hybrid cloud, fictional branding), mockup→token color translation (traffic-light chips → neutral/cobalt-light badges; status colors stay reserved for ticket 15; purple reserved for AI-proposal semantics), and recurring patterns with exact classes (wizard stepper, structure tree, KPI cards, right rail, provenance rows). Ticket 04 file points at it as design source.
 - Earlier the same day (before this session's memory): Round D Formateur shell `c5f24cd` (login split-screen, void-indigo sidebar 8 destinations, subject list/create/edit + archive, French messages in contracts), tracker closure `2fe1b35`.
 
 ## Decisions made
@@ -36,7 +37,7 @@ Last updated: 2026-11-12 (~15:00)
 ## Next session starts with
 
 1. Run `/remember restore`, then read the tracker Current Position (`context/09-progress-tracker.md`) + ticket 04 file.
-2. **Ticket 04 — Import & approve curriculum**: read spec4 §12/§13 + ticket 04 acceptance criteria before anything; document parsing lives in the Python engine (nothing lands on the Node side); uploads/approvals are Formateur-only. Ticket 01's P-1–P-3 items close when the official documents (PDM, Guide Pédagogique, Guide d'Évaluation) are uploaded.
+2. **Ticket 04 — Import & approve curriculum**: read spec4 §12/§13 + ticket 04 acceptance criteria, then build the screens from the registry's "Design References" section (wizard stepper, plan tree, right rail — our tokens, transcribed mockups). Document parsing lives in the Python engine (nothing lands on the Node side); uploads/approvals are Formateur-only. Ticket 01's P-1–P-3 items close when the official documents (PDM, Guide Pédagogique, Guide d'Évaluation) are uploaded.
 3. Before the centre demo: the Formateur's own visual pass at `http://localhost:8080` (stack is running; `docker compose up -d` if stopped).
 
 ## Open questions
