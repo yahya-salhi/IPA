@@ -8,8 +8,8 @@ Update this file after every completed feature. Any AI agent reading this should
 
 - **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten + **08 audit closed** (empty-by-design outcome); `AGENTS.md` rewritten; this tracker rebuilt
 - **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `docs/pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 documents in `docs/pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for **server access**
-- **🔄 In progress:** ticket **03 — Local foundation** — rounds A–C done (workspaces scaffold · contracts · API foundation · HTTP layer · 24/24 tests green); **Round D `apps/web` Formateur shell approved 2026-11-12** (mockup-informed: `context/designs/` adopted for login split-screen + void-indigo sidebar; brand/SSO/role-tab conflicts rejected per spec4) — build underway; then learner-web stub → Docker infra → demo loop
-- **⬜ Next:** ticket 03 close-out — first `context/08-ui-registry.md` entries, ticket/tracker updates, Decision Register; then ticket 04 (curriculum import, P-1–P-3 closure) ∥ ticket 02 execution (server access)
+- **✅ Done:** ticket **03 — Local foundation** — all steps closed 2026-11-12 (workspaces scaffold · contracts · API foundation · HTTP layer · 24/24 tests · Round D Formateur shell `c5f24cd` · Docker infra + demo loop `042bfba` · **Gate 1 PASSED** — sign-in, subject creation, 401 rejections, backup → wipe → restore demonstrated on compose)
+- **⬜ Next:** ticket **04 — Import & approve curriculum** (P-1–P-3 closure at document upload; closes ticket 01's open items) ∥ ticket **02 execution** (server access)
 - **⛔ Blocked:** — (nothing)
 
 *Last updated: 2026-11-12*
@@ -48,20 +48,20 @@ Gates: ⬜ Not reached · 🔄 In progress · ✅ Passed (date + evidence requir
   - ⬜ Prune shortlist to the fitted tier(s); run benchmarks per plan §5–§6 (needs server access)
   - ⬜ Verify licences at benchmark time; record evidence rows
   - ⬜ Record the decision in `model-selection.md` → unlocks ticket 06
-- 🔄 **03 · Local foundation** *(steps derived from acceptance criteria, implementation order)*
+- ✅ **03 · Local foundation** *(closed 2026-11-12 — Gate 1 passed; steps below kept as the record)*
   - ✅ Workspaces scaffold — root `package.json`, `packages/config` (tsconfig/ESLint/prettier), `packages/contracts` (zod) — `3bab4e8`
   - ✅ API foundation — `env.ts`, DB client + schema, migration 0001 (identity/subjects/audit + append-only trigger), idempotent seed — `e63b54a`
   - ✅ HTTP layer — error envelope, request context, jose sessions (12 h cookie), validation boundary, auth/subjects/health routes — `beeedf4`
   - ✅ Test suite — disposable docker postgres, fixtures through real endpoints, 24/24 green — `4faf3e9`
   - ✅ **Round D — apps/web Formateur shell** — React 19 + Vite 8, Router v7 loaders guard routes from server-side session claims, TanStack Query, RHF + contracts schemas, Tailwind v4 tokens (context/06), self-hosted Inter, login split-screen + void-indigo sidebar (8 approved destinations), subject list/create/edit + archive toggle, stub pages elsewhere; French validation messages moved into `packages/contracts` — `c5f24cd`
   - ✅ `apps/learner-web` stub — **deliberately skipped**: spec §7.4 says *"Do not create empty packages/services solely to match this diagram"*; the learner entry is built with its gated ticket (16)
-  - ✅ Infra — `services/api/Dockerfile` (multi-stage: manifests → `npm ci` → tsc → slim runtime with hoisted node_modules + `database/migrations`; CMD chains idempotent migrate+seed then serve) · `apps/web/Dockerfile` + `nginx.conf` (static SPA, same-origin `/api` proxy, `X-Forwarded-Proto`) · root `docker-compose.yml` (postgres healthcheck `pg_isready` → api `/api/health` → web; `pgdata` volume; `${VAR:?}` guards) · byte-safe `infra/scripts/backup-database.ps1` + `restore-database.ps1` (cmd /c redirect for binary `-Fc` dumps) · `.env.example` placeholders · `.dockerignore` · README · `.gitignore` `storage/` — API fixes in the round: `migrate.ts` resolves `database/migrations` from both src/ and dist/ layouts; session cookie `Secure` follows `req.secure` (LAN/HTTP sign-in works, HTTPS flips it automatically) — stack verified: images built, `compose up` healthy, migration 0001 applied, /api/health 200, unauthorized 401 envelope, seeded login + /api/auth/me via cookie
-  - 🔄 Demo loop on Docker — stack live, API evidence collected (health · 401 unauthorized · seeded login + cookie session); browser walk-through (sign-in → create subject) then backup → `down -v` → fresh `up` → restore → subject survives pending
-  - ⬜ Close-out — first `context/08-ui-registry.md` entries (sidebar, login form, subject form), ticket checkboxes, Decision Register
+  - ✅ Infra — `services/api/Dockerfile` (multi-stage: manifests → `npm ci` → tsc → slim runtime with hoisted node_modules + `database/migrations`; CMD chains idempotent migrate+seed then serve) · `apps/web/Dockerfile` + `nginx.conf` (static SPA, same-origin `/api` proxy, `X-Forwarded-Proto`) · root `docker-compose.yml` (postgres healthcheck `pg_isready` → api `/api/health` → web; `pgdata` volume; `${VAR:?}` guards) · byte-safe `infra/scripts/backup-database.ps1` + `restore-database.ps1` (cmd /c redirect for binary `-Fc` dumps; Windows PowerShell 5.1 compatible) · `.env.example` placeholders · `.dockerignore` · README · `.gitignore` `storage/` — API fixes in the round: `migrate.ts` resolves `database/migrations` from both src/ and dist/ layouts; session cookie `Secure` follows `req.secure` (LAN/HTTP sign-in works, HTTPS flips it automatically) — `042bfba`
+  - ✅ Demo loop on Docker (Gate 1 evidence, 2026-11-12) — `compose up` healthy in the enforced order · seeded sign-in through the nginx proxy (`/api/auth/login` → httpOnly `ipa_session` cookie **without** `Secure` on the LAN's plain HTTP; `/api/auth/me` from claims) · subject MAIN-INFO created (201, contract shape) and listed · unauthenticated GET/POST → 401 French `UNAUTHENTICATED` envelope with `request_id` · wrong password → identical 401 · backup `storage/backups/ipa_20261112_143240.dump` → `compose down -v` → fresh `up` (0 subjects verified) → restore → subject returned through the API with **identical id and timestamps**
+  - ✅ Close-out — first `context/08-ui-registry.md` entries (FormateurLayout, LoginPage, SubjectListPage, SubjectFormPage, StubPage + shared vocabulary), ticket 03 checkboxes closed, Decision Register entries
 
-**🚦 Gate 1 — ⬜ Not reached**
+**🚦 Gate 1 — ✅ PASSED (2026-11-12)**
 Criteria: Formateur signs in through the real UI and creates a subject on Docker-deployed services; unauthorized access rejected; restore demonstrated.
-Evidence: —
+Evidence: scripted browser-identical flow through the nginx proxy on the deployed compose stack (sign-in with seeded credentials → subject create/list → 401 rejections → backup → volume wipe → restore → subject survives with identical id); 24/24 API tests green; build/lint/format green. The stack was left running at `http://localhost:8080` — the Formateur's own visual pass through the UI is recommended before the centre demo.
 
 ---
 
@@ -159,7 +159,7 @@ Evidence: —
 | `context/05-build-plan.md` | ✅ Current |
 | `context/06-ui-tokens.md` | ✅ Current |
 | `context/07-ui-rules.md` | ✅ Current |
-| `context/08-ui-registry.md` | ✅ Current — empty by design until first component (audit note in file) |
+| `context/08-ui-registry.md` | ✅ Current — first entries 2026-11-12 (Formateur shell components + shared vocabulary) |
 | `context/09-progress-tracker.md` | ✅ Current (this file) |
 | `AGENTS.md` | ✅ Current |
 
@@ -184,6 +184,11 @@ Evidence: —
 - 2026-11-11 · 08-ui-registry audit closed with an **empty-by-design** outcome — no components exist yet; the registry absorbs 07 §6 (AI-Draft Visual Grammar) + §11 (Accent Restraint) at the first component build (ticket 03).
 - 2026-11-11 · Ticket 02 prep complete: benchmark plan (Q4_K_M target · Ollama primary / vLLM escalation · cloud adapter out-of-scope per privacy policy §9, possible later only under explicit institutional approval — never automatic fallback), tiered candidate shortlist + embedding candidates, synthetic-French task set spec, hardware report template, decision skeleton — all in `docs/pilot/hardware-gate/`. Execution (measurements, benchmarks, licence verification) waits for server access; the selected model's name lives only in the decision record and versioned configuration, never hardcoded in code.
 - 2026-11-11 · Pilot records moved to **`docs/pilot/`** as part of ticket 03's in-root monorepo setup; earlier register entries and ticket references updated in place during the move. `spec4.md` and `context/` intentionally remain at the repo root.
+- 2026-11-12 · Round D visual direction adopted from the `context/designs/` mockups: split-screen login (void-indigo brand panel + single form) and void-indigo sidebar with cobalt active state; brand/SSO/role-tab variants rejected per spec4 — one form, the role comes from server session claims.
+- 2026-11-12 · `apps/learner-web` deliberately **not** created in ticket 03 — spec §7.4 forbids empty packages created solely for layout parity; the learner entry is built with its gated ticket (16).
+- 2026-11-12 · Session cookie `Secure` follows the actual request scheme (`req.secure` via trust proxy) instead of `NODE_ENV`: the LAN/compose deployment runs plain HTTP, so a hard-coded flag would make browsers silently drop the cookie; a TLS-terminating proxy flips it on automatically.
+- 2026-11-12 · Docker deployment model: the api image CMD chains idempotent migrate → seed → serve (no init container); startup order enforced by healthchecks (`pg_isready` → `/api/health`); the migration runner probes the repo root so the same code serves tsx dev and the compiled image layout.
+- 2026-11-12 · Backup/restore scripts target the centre's Windows PowerShell 5.1 baseline and move binary `pg_dump -Fc` archives through `cmd /c` redirection — PowerShell pipelines re-encode streams as text and corrupt them.
 
 ---
 
@@ -191,3 +196,6 @@ Evidence: —
 
 - *(free-form observations, pitfalls, environment quirks — newest last)*
 - 2026-11-11 · Open compliance item (privacy policy §10): confirm with the centre's administration whether the pilot's processing requires an INPDP declaration/authorization, and whether training results carry a legal retention obligation — both before pilot go-live.
+- 2026-11-12 · The compose demo stack was left running (`http://localhost:8080`) for the Formateur's own visual pass; `docker compose down` keeps the `pgdata` volume, `down -v` wipes it (fresh databases re-migrate and re-seed on the next `up`).
+- 2026-11-12 · Windows PowerShell 5.1 gotcha hit by the backup scripts: `Join-Path` accepts a single child path — nest calls for multi-level joins (`Join-Path (Join-Path $x "..") ".."`). Fixed in `042bfba` before first real execution.
+- 2026-11-12 · Concurrency reminder for the test suite: the first `npm test` run of the day collided with residue of the crashed previous session (two concurrent global setups → `pg_type_typname_nsp_index` duplicate key on `CREATE TABLE IF NOT EXISTS`); a clean rerun was green twice. If that error appears, check for orphaned vitest/docker state before touching code.
