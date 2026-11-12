@@ -9,6 +9,7 @@ Last updated: 2026-11-12 (~15:00)
 - **Demo loop executed end to end (Gate 1 evidence)** — `compose up` healthy in enforced order; seeded sign-in through nginx (`:8080`) → httpOnly cookie **without** Secure on plain HTTP; `/api/auth/me` 200; subject MAIN-INFO created (201, contract shape) and listed; unauthenticated GET/POST → 401 French `UNAUTHENTICATED` envelope + `request_id`; wrong password → identical 401; backup `storage/backups/ipa_20261112_143240.dump` → `compose down -v` → fresh `up` (0 subjects) → restore → subject back with **identical id and timestamps**, re-listed through the API.
 - **Close-out committed `82c3ddc`** — ticket 03 file all 8 criteria checked + status done; first `context/08-ui-registry.md` entries (FormateurLayout, LoginPage, SubjectListPage, SubjectFormPage, StubPage + Shared Vocabulary section with exact token classes); tracker: ticket 03 ✅, **Gate 1 ✅ PASSED (2026-11-12)**, decision register + notes updated.
 - **Mockups anchored `d05e7b4`** — all 6 `context/designs/` PNGs reviewed; registry gains a "Design References" section: mockup→ticket map, spec4 conflicts to never build (role tabs, email login, SSO, hybrid cloud, fictional branding), mockup→token color translation (traffic-light chips → neutral/cobalt-light badges; status colors stay reserved for ticket 15; purple reserved for AI-proposal semantics), and recurring patterns with exact classes (wizard stepper, structure tree, KPI cards, right rail, provenance rows). Ticket 04 file points at it as design source.
+- **Mockup-styled pages `c45da1e`** — dashboard stub replaced by a real-data landing (`DashboardPage.tsx`: void-indigo welcome banner with CSS `color-mix` glows, 4 KPI cards, actions rapides, honest empty state — no simulated figures) and the login gained the mockup's input treatment (leading icons, password reveal, placeholders, footer line, brand-panel glows + watermark). Registry updated (DashboardPage entry + LoginPage polish + icon-variant input); tracker decision entry added. Deployed on the compose stack (bundle `index-dDMD4ul9.js` live at :8080).
 - Earlier the same day (before this session's memory): Round D Formateur shell `c5f24cd` (login split-screen, void-indigo sidebar 8 destinations, subject list/create/edit + archive, French messages in contracts), tracker closure `2fe1b35`.
 
 ## Decisions made
@@ -26,6 +27,7 @@ Last updated: 2026-11-12 (~15:00)
 - **PS 5.1 `Join-Path` bug in both backup/restore scripts:** `Join-Path $PSScriptRoot ".." ".."` (pwsh 7 syntax) fails on 5.1 — scripts had never been executed; nested `Join-Path` form fixes it.
 - **First `npm test` of the day failed** ("No test files found" + `pg_type_typname_nsp_index` duplicate key): residue of the crashed previous session — two concurrent global setups raced `CREATE TABLE IF NOT EXISTS`. Clean rerun green twice; no code change needed. If it recurs, check orphaned vitest/docker state first.
 - **`git commit --amend` once behaved as a plain commit** (extra commit instead of replace) — detected via parent check, fixed with `reset --soft` + amend; always verify the parent after amending.
+- **Docker Desktop wedged mid-session** (background web-image build stuck at step 1, `docker version` hanging 45–120 s even after a Desktop restart, second build died with `failed to execute bake: read |0: file already closed`): the reliable recovery on this machine is `wsl --shutdown` (kills the docker-desktop VM) → force-stop `Docker Desktop` + `com.docker.backend` + `com.docker.build` → relaunch Docker Desktop → engine ready in ~30 s. Build cache survives (the rebuild then took ~40 s of actual build). Same machine previously showed Docker Desktop down / slow pulls — expect this again.
 
 ## Current state
 
@@ -38,7 +40,7 @@ Last updated: 2026-11-12 (~15:00)
 
 1. Run `/remember restore`, then read the tracker Current Position (`context/09-progress-tracker.md`) + ticket 04 file.
 2. **Ticket 04 — Import & approve curriculum**: read spec4 §12/§13 + ticket 04 acceptance criteria, then build the screens from the registry's "Design References" section (wizard stepper, plan tree, right rail — our tokens, transcribed mockups). Document parsing lives in the Python engine (nothing lands on the Node side); uploads/approvals are Formateur-only. Ticket 01's P-1–P-3 items close when the official documents (PDM, Guide Pédagogique, Guide d'Évaluation) are uploaded.
-3. Before the centre demo: the Formateur's own visual pass at `http://localhost:8080` (stack is running; `docker compose up -d` if stopped).
+3. Before the centre demo: the Formateur's own visual pass at `http://localhost:8080` — the dashboard is now a mockup-styled real-data landing and the login has the mockup's input treatment; `docker compose up -d` if stopped.
 
 ## Open questions
 
