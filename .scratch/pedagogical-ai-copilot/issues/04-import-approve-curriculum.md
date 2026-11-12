@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Design references:** the approved mockups `context/designs/Studio de Curriculum pour la maintenance informatique.png` (4-step wizard, plan tree, résumé/état/actions rail), `Tableau de bord pédagogique IA.png` (Gestion du Programme) and `Tableau de bord IA pédagogique en français-2.png` (import wizard with the three documents sources). Build them with the token transcriptions and patterns in `context/08-ui-registry.md` → "Design References" — mockup colors are transcribed (traffic-light chips become neutral/cobalt-light badges; status colors stay reserved for ticket 15), and the rejected variants listed there stay rejected.
+
 - [ ] Upload accepts PDF, DOCX and XLSX with type/size limits; originals are hashed (SHA-256), versioned, and stored outside the public web root; user filenames never become storage paths.
 - [ ] Empty, scanned, malformed or unsupported pages are detected and flagged, not silently dropped.
 - [ ] Extracted structure (modules, sequences, séances, hours, competencies, objectives, evaluation criteria) is shown with source references; extraction errors identify the file and affected field.

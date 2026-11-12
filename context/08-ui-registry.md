@@ -35,6 +35,50 @@ Match these exactly before inventing variants:
 - **Identity:** every identity display comes from server session claims (`/api/auth/me`), never from client state.
 - **Copy:** French-first labels and validation messages (messages live in `packages/contracts` schemas).
 
+## Design References — context/designs/ mockups (transcribed to our schema)
+
+The mockups are **layout & structure references only**. Colors, typography, status semantics and wording always come from `06-ui-tokens.md` + `07-ui-rules.md` + spec4. Where a mockup contradicts spec4, spec4 wins and the variant is rejected below. Per ticket, check this section before building — do not re-derive from the PNGs alone.
+
+**Rejected mockup variants (spec4 conflicts — never build them):** Formateur/Apprenant role tabs on login (role comes from server session claims) · email-based login (username identity) · Google/Microsoft/« SSO » buttons (local-first, no cloud) · « IA Hybride (Local + Cloud) » indicators (privacy policy §9: local inference only) · fictional branding/user names (« Pedagogical AI Copilot », « Dr. Ahmed Benali » — real product name is IPA, real instructor name pending ticket-01 sign-off).
+
+**Mockup → ticket map:**
+
+| Mockup file | Screens it defines | Builds in |
+|---|---|---|
+| `Interface IA pédagogique en français-3.png` | login split-screen (built) · formateur dashboard · module detail (Informations/Séances/Ressources/Évaluations) · learner dashboard · tutor · résultats | login ✅ `c5f24cd` · dashboard 08+ · module detail 08–12 · learner 16–17 |
+| `Tableau de bord pédagogique IA.png` | « Gestion du Programme » : structure tree, progression donut, actions rapides, échéancier, dernières activités | **ticket 04–05** |
+| `Studio de Curriculum pour la maintenance informatique.png` | Curriculum Studio 4-step wizard (Importer → Analyser → Réviser → Approuver), plan tree, module detail tabs, résumé/état/actions rail, séances aperçu | **ticket 04–05** |
+| `Tableau de bord IA pédagogique en français-2.png` | import wizard with documents sources (PDM / Guide_Pédagogique / Guide_Évaluation), création de séance, pack généré **with provenance rows**, learner home, tutor chat, analytics | import 04 · séance 09 · pack+provenance 09–11 · learner 16 · tutor 17 · analytics 15 |
+| `Tableau de bord pédagogique IA professionnel.png` | séquence detail editor : objectifs, durée prévue, méthode, contenu (rich text), compétences visées, ressources associées, évaluation (QCM/barème), footer actions (Aperçu · Générer le contenu IA · Enregistrer le brouillon · Soumettre pour validation) | 09–10 |
+| `Tableau de bord pédagogique IA-1.png` | welcome-hero dashboard variant, KPI cards, séances récentes, alertes | 08+ (hero image optional — accent restraint) |
+
+**Color translation table (mockup → our tokens):**
+
+| Mockup uses | Our token | Note |
+|---|---|---|
+| Primary blue buttons | `bg-primary-cobalt hover:bg-primary-cobalt-hover` | already the approved primary |
+| Dark navy panels/sidebar | `bg-void-indigo` + `text-text-inverted(-muted)` + `border-border-void` | already built |
+| White cards / grey canvas | `bg-surface border-border` / `bg-background` | card pattern |
+| Green « Validé / Publiée » chips | **neutral badge** `bg-surface-secondary border-border text-text-secondary` | `status-green*` is reserved for the support board (ticket 15) |
+| Blue « En cours » chips | `bg-primary-cobalt-light border-primary-cobalt-border text-primary-cobalt` pill | soft cobalt, not solid |
+| Orange « Brouillon » chips | neutral badge | `status-yellow*` reserved for ticket 15 |
+| Purple « Voir le Détail » action card | neutral secondary button | `synthesis-purple*` reserved for AI-extraction/amendment semantics |
+| Red alerts / « en difficulté » | `status-red*` only for genuine failure/support alerts | otherwise neutral |
+| Green donut progress | `primary-cobalt` arc on `bg-surface-secondary` track | one accent color |
+| 4-colour « Actions Rapides » | one cobalt primary + neutral secondary buttons | accent restraint §11 |
+
+**Recurring patterns to build with our classes (ticket 04 first consumer):**
+
+- **Wizard stepper** (Importer → Analyser → Réviser → Approuver): numbered circles — done/active `h-8 w-8 rounded-full bg-primary-cobalt text-white` (check icon), upcoming `bg-surface-secondary border border-border text-text-muted`; connectors `border-t border-border`; labels `text-sm text-text-secondary`, current step label `text-primary-cobalt font-medium`.
+- **Structure tree** (modules → séquences, collapsible): rows `rounded-md px-3 py-2 text-sm`, selected `bg-primary-cobalt-light text-primary-cobalt`; status dots `h-2 w-2 rounded-full` — `bg-slate-grey-border` pending, `bg-primary-cobalt` active; state text via neutral badges, never traffic-light chips.
+- **KPI stat cards**: card pattern + icon tile `h-10 w-10 rounded-md bg-primary-cobalt-light` (icon `text-primary-cobalt`), value `text-2xl font-semibold text-text-primary`, label `text-xs text-text-secondary`, delta caption `text-xs text-text-muted`.
+- **Right rail** (Résumé / État / Actions): stacked cards; primary action cobalt, secondary actions white; « État du curriculum » uses neutral badge for Validé/Brouillon + `text-xs text-text-muted` for version/date.
+- **Provenance rows** (pack généré): icon tile + `text-sm` label + [Voir] as the dense secondary button variant.
+- **Échéancier / Dernières activités / Alertes**: card + list rows `border-b border-border-light last:border-b-0`, meta `text-xs text-text-muted`; alert icon tiles neutral unless genuine support/failure (then `status-red-light/border/fg`).
+- **Topbar search + notifications**: NOT in the approved shell — add only when a ticket's flow needs it, styled with the card/input vocabulary; never re-introduce the mockup's role-labelled user chip (identity from session claims only).
+- **« Module Actif » sidebar card**: `bg-void-surface border border-border-void rounded-lg` with `text-text-inverted` / `text-text-inverted-muted`.
+- **Fonts/icons**: Inter (self-hosted), `lucide-react` icons `h-4 w-4`/`h-5 w-5` — the mockups' emoji/illustration flourishes are optional and defer to accent restraint.
+
 ## Components
 
 ### FormateurLayout — app shell
