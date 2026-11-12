@@ -13,11 +13,15 @@ export interface SessionClaims {
 export const SESSION_COOKIE = "ipa_session";
 const SESSION_TTL_HOURS = 12;
 
-export function sessionCookieOptions(env: ApiEnv) {
+export function sessionCookieOptions(env: ApiEnv, isHttps = false) {
   return {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.NODE_ENV === "production",
+    // Secure follows the actual request scheme (trust proxy + X-Forwarded-Proto):
+    // the LAN/compose deployment runs plain HTTP, so a hard-coded Secure flag
+    // would make browsers silently drop the session cookie. A TLS-terminating
+    // proxy flips it on automatically.
+    secure: isHttps,
     maxAge: SESSION_TTL_HOURS * 60 * 60 * 1000,
     path: "/",
   } as const;

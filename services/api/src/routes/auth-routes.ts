@@ -24,7 +24,7 @@ export function makeAuthRouter(deps: AppDeps): Router {
         throw unauthenticatedError("Identifiants incorrects.");
       }
       const token = await createSessionToken(claims, deps.env.SESSION_SECRET);
-      res.cookie(SESSION_COOKIE, token, sessionCookieOptions(deps.env));
+      res.cookie(SESSION_COOKIE, token, sessionCookieOptions(deps.env, req.secure));
       res.status(200).json(
         authSessionSchema.parse({
           user: {
@@ -60,7 +60,7 @@ export function makeAuthRouter(deps: AppDeps): Router {
 
   // Clearing an invalid cookie is harmless, so logout stays unauthenticated.
   router.post("/logout", (_req, res) => {
-    res.clearCookie(SESSION_COOKIE, sessionCookieOptions(deps.env));
+    res.clearCookie(SESSION_COOKIE, sessionCookieOptions(deps.env, _req.secure));
     res.status(204).send();
   });
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
@@ -6,10 +7,25 @@ import postgres from "postgres";
 import { loadEnv } from "../src/env.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const migrationsDir = path.resolve(here, "../../../database/migrations");
+
+// This file runs from src/scripts (tsx dev and tests) or dist/scripts
+// (compiled, in the Docker image) — the repo root sits a different number of
+// levels up in each layout, so probe both anchors and keep the one that exists.
+function resolveMigrationsDir(): string {
+  for (const levels of [3, 4]) {
+    const dir = path.resolve(here, ...Array<string>(levels).fill(".."), "database/migrations");
+    if (existsSync(dir)) {
+      return dir;
+    }
+  }
+  throw new Error(
+    `Migrations directory not found from ${here} — expected database/migrations at the repository root.`,
+  );
+}
 
 /** Applies every not-yet-applied migration in order; returns the applied filenames. */
 export async function applyMigrations(client: postgres.Sql): Promise<string[]> {
+  const migrationsDir = resolveMigrationsDir();
   await client`CREATE TABLE IF NOT EXISTS schema_migrations (
     filename text PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()

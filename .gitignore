@@ -17,3 +17,6 @@ desktop.ini
 
 # Logs
 *.log
+
+# Database backups — contain centre data, never commit
+storage/
