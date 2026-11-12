@@ -27,7 +27,7 @@ Match these exactly before inventing variants:
 - **Page heading pattern:** `text-2xl font-semibold tracking-tight text-text-primary` + subtitle `mt-1 text-sm text-text-secondary`.
 - **Primary action (cobalt):** `h-9 rounded-md bg-primary-cobalt text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60` (list CTA adds `inline-flex items-center gap-2 px-4`).
 - **Secondary action:** `h-9 rounded-md border border-border bg-white px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary` (dense table variant: `h-8 … px-3 text-xs`).
-- **Text input:** `h-9 w-full rounded-md border border-border bg-surface px-3 text-sm text-text-primary outline-none transition-shadow focus:border-transparent focus:ring-2 focus:ring-primary-cobalt`.
+- **Text input:** `h-9 w-full rounded-md border border-border bg-surface px-3 text-sm text-text-primary outline-none transition-shadow focus:border-transparent focus:ring-2 focus:ring-primary-cobalt` — with `placeholder:text-text-muted` when a placeholder is shown; icon variant adds a relative wrapper, a `text-text-muted` leading icon and `pl-9` on the input.
 - **Error banner:** `rounded-md border border-status-red-border bg-status-red-light px-3 py-2 text-sm text-status-red-fg`; inline field error `mt-1 text-xs text-status-red-fg`.
 - **Card/panel:** `rounded-lg border border-border bg-surface p-8 shadow-sm` (+ `text-text-secondary` body).
 - **Void-indigo surfaces:** `bg-void-indigo` with `text-text-inverted` / `text-text-inverted-muted`, dividers `border-border-void`, hover surface `bg-void-surface`.
@@ -95,12 +95,21 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 
 ### LoginPage — split-screen sign-in
 
-- **File:** `apps/web/src/features/auth/LoginPage.tsx` (built in `c5f24cd`)
+- **File:** `apps/web/src/features/auth/LoginPage.tsx` (built in `c5f24cd`, mockup-styled polish)
 - **Role:** brand panel + single form (no role tabs — the role comes from server session claims; brand/SSO/role-tab variants rejected per spec4).
-- **Brand panel:** `hidden w-[440px] flex-col justify-between bg-void-indigo p-10 lg:flex` with logo tile `flex h-9 w-9 items-center justify-center rounded-md bg-primary-cobalt text-text-inverted`.
-- **Form column:** `flex flex-1 items-center justify-center bg-background p-6` wrapping `w-full max-w-sm`.
-- **Inputs & button:** shared vocabulary above (input, primary button at full width `w-full`).
+- **Brand panel:** `relative hidden w-[440px] flex-col justify-between overflow-hidden bg-void-indigo p-10 lg:flex` with logo tile `flex h-9 w-9 items-center justify-center rounded-md bg-primary-cobalt text-text-inverted`; decorative layer `absolute inset-0` with `radial-gradient(… color-mix(in srgb, var(--color-tutor-cyan) 14%, transparent) …)` glows and a low-opacity `GraduationCap` watermark (`text-text-inverted opacity-5`) — CSS only, no image assets.
+- **Form column:** `flex flex-1 items-center justify-center bg-background p-6` wrapping `w-full max-w-sm`; footer line `mt-10 text-center text-xs text-text-muted`.
+- **Inputs with leading icons:** relative wrapper + `pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted` icon (`User` / `Lock`) and input `pl-9` (+ `pr-9` for the password); placeholders « Votre identifiant » / « •••••••• » (`placeholder:text-text-muted` in the shared input classes).
+- **Password reveal:** absolute button `absolute right-1.5 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-text-muted transition-colors hover:bg-surface-secondary hover:text-text-primary` toggling Eye/EyeOff and the input type.
 - **Failure handling:** API `UNAUTHENTICATED` message surfaced in the error banner; field errors from the contracts `loginRequestSchema` via RHF + zodResolver.
+
+### DashboardPage — Formateur landing (honest data)
+
+- **File:** `apps/web/src/features/dashboard/DashboardPage.tsx` (mockup-styled, replaced the stub)
+- **Role:** mockup dashboard structure with **only real data** — subject count from `/api/subjects`; zero values and explicit empty states where the features land in later tickets (curriculum import → ticket 04, séances → 08+, cohorts → 13). No simulated figures anywhere.
+- **Welcome banner (void take on the mockup hero):** `relative overflow-hidden rounded-lg bg-void-indigo p-8 shadow-sm` + decorative gradient layer (same `color-mix` technique as the login panel); title `text-2xl font-semibold tracking-tight text-text-inverted`, subtitle `text-sm text-text-inverted-muted`, primary CTA inside the banner.
+- **KPI stat cards** (Design References pattern): `rounded-lg border border-border bg-surface p-5 shadow-sm` + icon tile `flex h-10 w-10 items-center justify-center rounded-md bg-primary-cobalt-light text-primary-cobalt` + value `text-2xl font-semibold tracking-tight text-text-primary` + label `text-sm text-text-secondary` + caption `mt-0.5 text-xs text-text-muted`; grid `grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5`. The « À importer » curriculum card uses the neutral pill badge, not a colored chip.
+- **Actions rapides / Progression panels:** two-column `lg:grid-cols-2`; section titles `text-lg font-semibold tracking-tight text-text-primary`; empty state `rounded-md border border-border bg-surface-secondary p-4` with a slate icon tile and a caption stating that no data is simulated.
 
 ### SubjectListPage — table + status badge
 

@@ -189,6 +189,7 @@ Evidence: —
 - 2026-11-12 · Session cookie `Secure` follows the actual request scheme (`req.secure` via trust proxy) instead of `NODE_ENV`: the LAN/compose deployment runs plain HTTP, so a hard-coded flag would make browsers silently drop the cookie; a TLS-terminating proxy flips it on automatically.
 - 2026-11-12 · Docker deployment model: the api image CMD chains idempotent migrate → seed → serve (no init container); startup order enforced by healthchecks (`pg_isready` → `/api/health`); the migration runner probes the repo root so the same code serves tsx dev and the compiled image layout.
 - 2026-11-12 · Backup/restore scripts target the centre's Windows PowerShell 5.1 baseline and move binary `pg_dump -Fc` archives through `cmd /c` redirection — PowerShell pipelines re-encode streams as text and corrupt them.
+- 2026-11-12 · Post-Gate-1 polish per the Formateur's request: the dashboard stub became a mockup-styled landing (welcome banner, KPI cards, actions) built on **only real data** — subject count from the API, zeros and stated empty states elsewhere, no simulated figures; the login gained input icons, a password-reveal toggle, placeholders and a footer line, and the brand panels use CSS `color-mix` glows on the theme variables instead of image assets. All of it transcribed through the registry's Design References (our tokens, no traffic-light chips, no rejected variants).
 
 ---
 

@@ -2,6 +2,7 @@ import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
 import { ApiError } from "./api/api-client";
 import { fetchSession } from "./features/auth/use-session";
 import { LoginPage } from "./features/auth/LoginPage";
+import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { SubjectFormPage } from "./features/subjects/SubjectFormPage";
 import { SubjectListPage } from "./features/subjects/SubjectListPage";
 import { FormateurLayout } from "./layout/FormateurLayout";
@@ -51,15 +52,7 @@ export const router = createBrowserRouter([
     loader: requireFormateurSession,
     children: [
       { index: true, element: <Navigate to="/formateur/dashboard" replace /> },
-      {
-        path: "dashboard",
-        element: (
-          <StubPage
-            title="Tableau de bord"
-            description="Vue d'ensemble de votre activité pédagogique."
-          />
-        ),
-      },
+      { path: "dashboard", element: <DashboardPage /> },
       { path: "subjects", element: <SubjectListPage /> },
       { path: "subjects/new", element: <SubjectFormPage /> },
       { path: "subjects/:subjectId/edit", element: <SubjectFormPage /> },
