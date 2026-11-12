@@ -8,10 +8,11 @@ Update this file after every completed feature. Any AI agent reading this should
 
 - **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten + **08 audit closed** (empty-by-design outcome); `AGENTS.md` rewritten; this tracker rebuilt
 - **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `docs/pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 documents in `docs/pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for **server access**
-- **⬜ Next:** ticket **03 — Local foundation** (may start now)
+- **🔄 In progress:** ticket **03 — Local foundation** — rounds A–C done (workspaces scaffold · contracts · API foundation · HTTP layer · 24/24 tests green); **Round D `apps/web` Formateur shell approved 2026-11-12** (mockup-informed: `context/designs/` adopted for login split-screen + void-indigo sidebar; brand/SSO/role-tab conflicts rejected per spec4) — build underway; then learner-web stub → Docker infra → demo loop
+- **⬜ Next:** ticket 03 close-out — first `context/08-ui-registry.md` entries, ticket/tracker updates, Decision Register; then ticket 04 (curriculum import, P-1–P-3 closure) ∥ ticket 02 execution (server access)
 - **⛔ Blocked:** — (nothing)
 
-*Last updated: 2026-11-11*
+*Last updated: 2026-11-12*
 
 ---
 
@@ -47,7 +48,16 @@ Gates: ⬜ Not reached · 🔄 In progress · ✅ Passed (date + evidence requir
   - ⬜ Prune shortlist to the fitted tier(s); run benchmarks per plan §5–§6 (needs server access)
   - ⬜ Verify licences at benchmark time; record evidence rows
   - ⬜ Record the decision in `model-selection.md` → unlocks ticket 06
-- ⬜ **03 · Local foundation**
+- 🔄 **03 · Local foundation** *(steps derived from acceptance criteria, implementation order)*
+  - ✅ Workspaces scaffold — root `package.json`, `packages/config` (tsconfig/ESLint/prettier), `packages/contracts` (zod) — `3bab4e8`
+  - ✅ API foundation — `env.ts`, DB client + schema, migration 0001 (identity/subjects/audit + append-only trigger), idempotent seed — `e63b54a`
+  - ✅ HTTP layer — error envelope, request context, jose sessions (12 h cookie), validation boundary, auth/subjects/health routes — `beeedf4`
+  - ✅ Test suite — disposable docker postgres, fixtures through real endpoints, 24/24 green — `4faf3e9`
+  - 🔄 **Round D — apps/web Formateur shell**: French-first React (Router v7, TanStack Query, RHF+zod), login split-screen, void-indigo sidebar (8 approved destinations), subject list/create/edit, stub pages for other workflow areas; French validation messages moved into contracts
+  - ⬜ `apps/learner-web` stub package — spec §7.4 layout parity, no learner shell (ticket 16)
+  - ⬜ Infra — Dockerfiles (api, web→nginx), docker-compose (postgres+api+web, healthchecks + startup order), backup/restore scripts, `.env.example` placeholders, README
+  - ⬜ Demo loop on Docker — sign-in → create subject → unauthorized rejected → backup → restore into fresh container → subject survives (Gate 1 evidence)
+  - ⬜ Close-out — first `context/08-ui-registry.md` entries (sidebar, login form, subject form), ticket checkboxes, Decision Register
 
 **🚦 Gate 1 — ⬜ Not reached**
 Criteria: Formateur signs in through the real UI and creates a subject on Docker-deployed services; unauthorized access rejected; restore demonstrated.

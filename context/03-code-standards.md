@@ -265,6 +265,8 @@ No runtime dependency is added without updating this section first — with a on
 | `bullmq` | Redis queues (AI runs, ingestion jobs) | Underlying connection via its `ioredis` link |
 | `tailwindcss` v4 (+ `@tailwindcss/vite`) | Styling | Per `06-ui-tokens.md` — tokens via `@theme`, never raw hex |
 | `lucide-react`, `shadcn/ui` | Icons / component base | shadcn components vendored into `packages/ui` |
+| `react-router-dom` v7 | Client routing (Formateur shell) | `createBrowserRouter` + route loaders for auth redirects; role decisions stay server-side |
+| `@fontsource-variable/inter` | Self-hosted UI font | Loaded locally — no font CDN on the LAN (privacy policy §9); family `Inter Variable` |
 | `vitest`, `@testing-library/react`, `supertest` | Tests | Section 12 |
 | `typescript`, `eslint`, `prettier` | Tooling | Shared config in `packages/config` |
 

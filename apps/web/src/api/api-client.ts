@@ -1,0 +1,94 @@
+import { errorEnvelopeSchema, type ErrorDetail, type ErrorCode } from "@ipa/contracts";
+
+/**
+ * Base URL of the Express API. Empty string = same origin: the Vite dev proxy
+ * serves /api in development, the compose nginx proxy in production — the
+ * session cookie therefore stays first-party and httpOnly.
+ */
+const API_BASE: string = import.meta.env.VITE_API_URL ?? "";
+
+/**
+ * Typed failure for every non-2xx response and network error. The message and
+ * details come from the API's standard error envelope — French, actionable,
+ * and free of internal paths or credentials.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: ErrorCode;
+  readonly requestId: string;
+  readonly details: ErrorDetail[];
+
+  constructor(
+    status: number,
+    code: ErrorCode,
+    message: string,
+    requestId: string,
+    details: ErrorDetail[] = [],
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+    this.details = details;
+  }
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  try {
+    const raw: unknown = await response.json();
+    const envelope = errorEnvelopeSchema.parse(raw);
+    return new ApiError(
+      response.status,
+      envelope.error.code,
+      envelope.error.message,
+      envelope.error.request_id,
+      envelope.error.details,
+    );
+  } catch {
+    // Envelope missing or malformed — keep the answer generic, never leak internals.
+    return new ApiError(
+      response.status,
+      "INTERNAL_ERROR",
+      "Une erreur inattendue est survenue. Réessayez.",
+      "unknown",
+    );
+  }
+}
+
+export interface ApiRequestOptions {
+  method?: "GET" | "POST" | "PATCH";
+  body?: unknown;
+}
+
+/**
+ * Single fetch wrapper for every API call. Returns the parsed JSON body as
+ * `unknown`; call sites validate it with the shared contracts schemas, which
+ * keeps types honest end to end. `204` resolves to `undefined`.
+ */
+export async function apiFetch(path: string, options: ApiRequestOptions = {}): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: options.method ?? "GET",
+      headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "INTERNAL_ERROR",
+      "Impossible de joindre le serveur. Vérifiez votre connexion au réseau local puis réessayez.",
+      "unknown",
+    );
+  }
+
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+  if (response.status === 204) {
+    return undefined;
+  }
+  return response.json();
+}
