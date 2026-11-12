@@ -53,8 +53,8 @@ Gates: ⬜ Not reached · 🔄 In progress · ✅ Passed (date + evidence requir
   - ✅ API foundation — `env.ts`, DB client + schema, migration 0001 (identity/subjects/audit + append-only trigger), idempotent seed — `e63b54a`
   - ✅ HTTP layer — error envelope, request context, jose sessions (12 h cookie), validation boundary, auth/subjects/health routes — `beeedf4`
   - ✅ Test suite — disposable docker postgres, fixtures through real endpoints, 24/24 green — `4faf3e9`
-  - 🔄 **Round D — apps/web Formateur shell**: French-first React (Router v7, TanStack Query, RHF+zod), login split-screen, void-indigo sidebar (8 approved destinations), subject list/create/edit, stub pages for other workflow areas; French validation messages moved into contracts
-  - ⬜ `apps/learner-web` stub package — spec §7.4 layout parity, no learner shell (ticket 16)
+  - ✅ **Round D — apps/web Formateur shell** — React 19 + Vite 8, Router v7 loaders guard routes from server-side session claims, TanStack Query, RHF + contracts schemas, Tailwind v4 tokens (context/06), self-hosted Inter, login split-screen + void-indigo sidebar (8 approved destinations), subject list/create/edit + archive toggle, stub pages elsewhere; French validation messages moved into `packages/contracts` — `c5f24cd`
+  - ✅ `apps/learner-web` stub — **deliberately skipped**: spec §7.4 says *"Do not create empty packages/services solely to match this diagram"*; the learner entry is built with its gated ticket (16)
   - ⬜ Infra — Dockerfiles (api, web→nginx), docker-compose (postgres+api+web, healthchecks + startup order), backup/restore scripts, `.env.example` placeholders, README
   - ⬜ Demo loop on Docker — sign-in → create subject → unauthorized rejected → backup → restore into fresh container → subject survives (Gate 1 evidence)
   - ⬜ Close-out — first `context/08-ui-registry.md` entries (sidebar, login form, subject form), ticket checkboxes, Decision Register
