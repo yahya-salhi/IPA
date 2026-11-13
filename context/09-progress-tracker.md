@@ -7,9 +7,9 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Position
 
 - **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten + **08 audit closed** (empty-by-design outcome); `AGENTS.md` rewritten; this tracker rebuilt
-- **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `docs/pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 documents in `docs/pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for **server access**
+- **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (D-items recorded · privacy/retention approved · learner notice approved · no-unconfirmed-rules); duration, first 3 séances and Guide d'Évaluation criteria wait for the official documents (completion path: `docs/pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 documents in `docs/pilot/hardware-gate/`); measurement, benchmarks and licence verification wait for **server access** · ticket **04 — Import & approve curriculum** — Curriculum Studio review surface in progress; document ingestion, extraction and approval acceptance criteria remain open
 - **✅ Done:** ticket **03 — Local foundation** — all steps closed 2026-11-12 (workspaces scaffold · contracts · API foundation · HTTP layer · 24/24 tests · Round D Formateur shell `c5f24cd` · Docker infra + demo loop `042bfba` · **Gate 1 PASSED** — sign-in, subject creation, 401 rejections, backup → wipe → restore demonstrated on compose)
-- **⬜ Next:** ticket **04 — Import & approve curriculum** (P-1–P-3 closure at document upload; closes ticket 01's open items) ∥ ticket **02 execution** (server access)
+- **⬜ Next:** ticket **05 — Amendments & version progression** (blocked by ticket 04) ∥ ticket **02 execution** (server access)
 - **⛔ Blocked:** — (nothing)
 
 *Last updated: 2026-11-12*
@@ -69,7 +69,16 @@ Evidence: scripted browser-identical flow through the nginx proxy on the deploye
 
 **Goal:** approved versioned curriculum baseline; async run infrastructure; authorized retrieval. *(06 runs parallel with 04–05.)*
 
-- ⬜ **04 · Import & approve curriculum**
+- 🔄 **04 · Import & approve curriculum**
+  - [x] Curriculum Studio review surface transcribed from the approved mockup using token classes and registry patterns
+  - [ ] Upload accepts PDF, DOCX and XLSX with type/size limits; originals are hashed, versioned, and stored outside the public web root
+  - [ ] Empty, scanned, malformed or unsupported pages are detected and flagged
+  - [ ] Extracted structure is shown with source references; extraction errors identify the file and affected field
+  - [ ] The Formateur can correct extracted fields beside references; replacing a source preserves history
+  - [ ] Missing, contradictory or silent sources are flagged; no value is silently chosen or invented
+  - [ ] Deterministic validation reconciles durations and detects missing, duplicate or untraceable competency codes
+  - [ ] The Formateur approves a curriculum version; unapproved versions cannot drive planning or publication
+  - [ ] Extraction issues and unresolved conflicts remain visible until resolved
 - ⬜ **05 · Amendments & version progression**
 - ⬜ **06 · AI run infrastructure** *(parallel with 04–05)*
 - ⬜ **07 · Grounded retrieval & index**

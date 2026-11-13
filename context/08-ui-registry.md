@@ -111,6 +111,18 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 - **KPI stat cards** (Design References pattern): `rounded-lg border border-border bg-surface p-5 shadow-sm` + icon tile `flex h-10 w-10 items-center justify-center rounded-md bg-primary-cobalt-light text-primary-cobalt` + value `text-2xl font-semibold tracking-tight text-text-primary` + label `text-sm text-text-secondary` + caption `mt-0.5 text-xs text-text-muted`; grid `grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5`. The « À importer » curriculum card uses the neutral pill badge, not a colored chip.
 - **Actions rapides / Progression panels:** two-column `lg:grid-cols-2`; section titles `text-lg font-semibold tracking-tight text-text-primary`; empty state `rounded-md border border-border bg-surface-secondary p-4` with a slate icon tile and a caption stating that no data is simulated.
 
+### CurriculumStudioPage — curriculum review workspace
+
+- **File:** `apps/web/src/features/curriculum/CurriculumStudioPage.tsx` (ticket 04 visual slice)
+- **Role:** four-step curriculum workflow with a dense review workspace. The current surface follows the approved Studio de Curriculum mockup while keeping all status semantics from this registry and `07-ui-rules.md`.
+- **Wizard:** four horizontal steps with numbered circles, cobalt for the active/completed path, neutral upcoming steps, and thin token-border connectors.
+- **Review grid:** `lg:grid-cols-12` with structure tree `lg:col-span-3`, detail workspace `lg:col-span-6`, and right rail `lg:col-span-3`; session preview spans all columns below.
+- **Structure tree:** selected module `bg-primary-cobalt-light text-primary-cobalt`; selected sequence uses a neutral surface; dots use `bg-primary-cobalt` for the active row and `bg-slate-grey-border` for pending rows.
+- **Detail tabs:** Informations, Compétences, Séances, Ressources use a cobalt bottom border for the active tab and neutral text/surfaces otherwise.
+- **Right rail:** summary, curriculum state, and actions use the standard `rounded-lg border border-border bg-surface` card; Validé/Brouillon remain neutral badges; only the authority action is cobalt.
+- **AI draft:** use the shared dashed `border-synthesis-purple-border` treatment with the `[Proposition IA — À valider]` tag; do not use status colors for curriculum readiness.
+- **Session preview:** compact neutral cards with cobalt sequence numbers and source-safe labels; do not invent readiness statuses or mock official totals.
+
 ### SubjectListPage — table + status badge
 
 - **File:** `apps/web/src/features/subjects/SubjectListPage.tsx` (built in `c5f24cd`)

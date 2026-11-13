@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 — Local foundation: sign-in, subject creation, operable deployment.
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Design references:** the approved mockups `context/designs/Studio de Curriculum pour la maintenance informatique.png` (4-step wizard, plan tree, résumé/état/actions rail), `Tableau de bord pédagogique IA.png` (Gestion du Programme) and `Tableau de bord IA pédagogique en français-2.png` (import wizard with the three documents sources). Build them with the token transcriptions and patterns in `context/08-ui-registry.md` → "Design References" — mockup colors are transcribed (traffic-light chips become neutral/cobalt-light badges; status colors stay reserved for ticket 15), and the rejected variants listed there stay rejected.
 

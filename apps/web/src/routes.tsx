@@ -2,6 +2,7 @@ import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
 import { ApiError } from "./api/api-client";
 import { fetchSession } from "./features/auth/use-session";
 import { LoginPage } from "./features/auth/LoginPage";
+import { CurriculumStudioPage } from "./features/curriculum/CurriculumStudioPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { SubjectFormPage } from "./features/subjects/SubjectFormPage";
 import { SubjectListPage } from "./features/subjects/SubjectListPage";
@@ -56,15 +57,8 @@ export const router = createBrowserRouter([
       { path: "subjects", element: <SubjectListPage /> },
       { path: "subjects/new", element: <SubjectFormPage /> },
       { path: "subjects/:subjectId/edit", element: <SubjectFormPage /> },
-      {
-        path: "curriculum",
-        element: (
-          <StubPage
-            title="Studio Curriculum"
-            description="Importez le PDM, le Guide Pédagogique et le Guide d'Évaluation, puis révisez la proposition d'extraction."
-          />
-        ),
-      },
+      { path: "subjects/:subjectId/curriculum", element: <CurriculumStudioPage /> },
+      { path: "curriculum", element: <CurriculumStudioPage /> },
       {
         path: "sessions",
         element: (
