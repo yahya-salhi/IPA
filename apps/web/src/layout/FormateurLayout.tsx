@@ -45,7 +45,7 @@ export function FormateurLayout() {
 
   return (
     <div className="min-h-screen bg-background">
-      <aside className="fixed inset-y-0 left-0 z-10 flex w-[250px] flex-col border-r border-border-void bg-void-indigo">
+      <aside className="fixed inset-y-0 left-0 z-10 flex w-62.5 flex-col border-r border-border-void bg-void-indigo">
         <div className="flex items-center gap-3 border-b border-border-void px-4 py-4">
           <span className="flex h-9 w-9 items-center justify-center rounded-md bg-primary-cobalt text-text-inverted">
             <GraduationCap className="h-5 w-5" aria-hidden="true" />
@@ -91,7 +91,7 @@ export function FormateurLayout() {
         </div>
       </aside>
 
-      <main className="ml-[250px] min-w-0">
+      <main className="ml-62.5 min-w-0">
         <div className="mx-auto max-w-[1600px] p-6 md:p-8">
           <Outlet />
         </div>
