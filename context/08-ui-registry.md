@@ -25,6 +25,7 @@ Documentation-sprint audit outcome: no Next.js-era entries exist; the registry i
 Match these exactly before inventing variants:
 
 - **Page heading pattern:** `text-2xl font-semibold tracking-tight text-text-primary` + subtitle `mt-1 text-sm text-text-secondary`.
+- **Breadcrumb:** `mb-3 flex items-center gap-2 text-xs text-text-muted` above the heading — every crumb except the last is a `Link` (« Accueil » → `/formateur/dashboard`, hover `hover:text-text-secondary`), separators `›` carry `aria-hidden="true"`, the current segment is `text-text-secondary`.
 - **Primary action (cobalt):** `h-9 rounded-md bg-primary-cobalt text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60` (list CTA adds `inline-flex items-center gap-2 px-4`).
 - **Secondary action:** `h-9 rounded-md border border-border bg-white px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary` (dense table variant: `h-8 … px-3 text-xs`).
 - **Text input:** `h-9 w-full rounded-md border border-border bg-surface px-3 text-sm text-text-primary outline-none transition-shadow focus:border-transparent focus:ring-2 focus:ring-primary-cobalt` — with `placeholder:text-text-muted` when a placeholder is shown; icon variant adds a relative wrapper, a `text-text-muted` leading icon and `pl-9` on the input.
@@ -46,7 +47,7 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 | Mockup file | Screens it defines | Builds in |
 |---|---|---|
 | `Interface IA pédagogique en français-3.png` | login split-screen (built) · formateur dashboard · module detail (Informations/Séances/Ressources/Évaluations) · learner dashboard · tutor · résultats | login ✅ `c5f24cd` · dashboard 08+ · module detail 08–12 · learner 16–17 |
-| `Tableau de bord pédagogique IA.png` | « Gestion du Programme » : structure tree, progression donut, actions rapides, échéancier, dernières activités | **ticket 04–05** |
+| `Tableau de bord pédagogique IA.png` | « Gestion du Programme » : structure tree, progression donut, actions rapides, échéancier, dernières activités | **ticket 04–05** — Vue Globale landing ✅ 2026-11-13 (disabled views, honest empty states); detail views 04–05 |
 | `Studio de Curriculum pour la maintenance informatique.png` | Curriculum Studio 4-step wizard (Importer → Analyser → Réviser → Approuver), plan tree, module detail tabs, résumé/état/actions rail, séances aperçu | **ticket 04–05** |
 | `Tableau de bord IA pédagogique en français-2.png` | import wizard with documents sources (PDM / Guide_Pédagogique / Guide_Évaluation), création de séance, pack généré **with provenance rows**, learner home, tutor chat, analytics | import 04 · séance 09 · pack+provenance 09–11 · learner 16 · tutor 17 · analytics 15 |
 | `Tableau de bord pédagogique IA professionnel.png` | séquence detail editor : objectifs, durée prévue, méthode, contenu (rich text), compétences visées, ressources associées, évaluation (QCM/barème), footer actions (Aperçu · Générer le contenu IA · Enregistrer le brouillon · Soumettre pour validation) | 09–10 |
@@ -103,13 +104,17 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 - **Password reveal:** absolute button `absolute right-1.5 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-text-muted transition-colors hover:bg-surface-secondary hover:text-text-primary` toggling Eye/EyeOff and the input type.
 - **Failure handling:** API `UNAUTHENTICATED` message surfaced in the error banner; field errors from the contracts `loginRequestSchema` via RHF + zodResolver.
 
-### DashboardPage — Formateur landing (honest data)
+### DashboardPage — Gestion du Programme (transcribed, honest data)
 
-- **File:** `apps/web/src/features/dashboard/DashboardPage.tsx` (mockup-styled, replaced the stub)
-- **Role:** mockup dashboard structure with **only real data** — subject count from `/api/subjects`; zero values and explicit empty states where the features land in later tickets (curriculum import → ticket 04, séances → 08+, cohorts → 13). No simulated figures anywhere.
-- **Welcome banner (void take on the mockup hero):** `relative overflow-hidden rounded-lg bg-void-indigo p-8 shadow-sm` + decorative gradient layer (same `color-mix` technique as the login panel); title `text-2xl font-semibold tracking-tight text-text-inverted`, subtitle `text-sm text-text-inverted-muted`, primary CTA inside the banner.
-- **KPI stat cards** (Design References pattern): `rounded-lg border border-border bg-surface p-5 shadow-sm` + icon tile `flex h-10 w-10 items-center justify-center rounded-md bg-primary-cobalt-light text-primary-cobalt` + value `text-2xl font-semibold tracking-tight text-text-primary` + label `text-sm text-text-secondary` + caption `mt-0.5 text-xs text-text-muted`; grid `grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5`. The « À importer » curriculum card uses the neutral pill badge, not a colored chip.
-- **Actions rapides / Progression panels:** two-column `lg:grid-cols-2`; section titles `text-lg font-semibold tracking-tight text-text-primary`; empty state `rounded-md border border-border bg-surface-secondary p-4` with a slate icon tile and a caption stating that no data is simulated.
+- **File:** `apps/web/src/features/dashboard/DashboardPage.tsx` (re-transcribed 2026-11-13 from the « Gestion du Programme » mockup — `Tableau de bord pédagogique IA.png` — replacing the first post-Gate-1 landing)
+- **Role:** program-management landing with **only real data** — subjects and planned hours from `/api/subjects`, a zero progression ring, and explicit empty states where the features land in later tickets (curriculum import → 04, séances → 08+, cohorts → 13). No simulated figures.
+- **Header:** breadcrumb « Accueil › Tableau de bord » (studio pattern) + `text-2xl font-semibold tracking-tight` title + neutral badge « Curriculum à importer » + subject subtitle `«{name} – {plannedHours} heures»`; right actions: secondary « Importer les documents » (→ studio) + primary « Nouvelle matière ». The void-indigo welcome banner is retired from this screen (the hero variant stays documented under the -1 mockup for ticket 08+).
+- **View strip:** « Vue Globale » active (`border-b-2 border-primary-cobalt text-primary-cobalt`, `aria-current="true"`) + disabled future views (Modules, Séquences, Séances, Compétences, Historique) with a muted caption — disabled buttons, never fake navigation.
+- **Structure du Programme (lg:col-span-8):** registry list-row grammar — subject rows with chevron + `aria-expanded`, cobalt-light icon tile, neutral « À importer » badge, right-aligned planned hours; the expanded slot is a neutral `border-dashed border-border` panel (« curriculum non extrait ») linking to that subject's studio route — never dashed purple (§6 is AI-draft-only).
+- **Progression Globale (lg:col-span-4):** local `ProgressRing` SVG — `stroke-primary-cobalt` arc on `stroke-surface-secondary` track (the donut translation), honest `0 %` / `0 / {total} h`; legend dots `bg-primary-cobalt` / cobalt-light pill / neutral `CheckCircle2` for modules validés.
+- **Actions Rapides:** one cobalt primary (Studio) + white secondary buttons (matières) — the mockup's green/purple/blue action tiles stay rejected per §11; caption states that séance generation activates after curriculum approval.
+- **Échéancier / Dernières Activités (lg:col-span-7/5):** card + empty-state pattern (`rounded-md border border-border bg-surface-secondary p-4` + slate icon tile); « Voir tout » only where a real destination exists (→ `/formateur/sessions`).
+- **States:** loading card, `ApiError` error card with Réessayer, and the no-subjects empty state with « Créer une matière » — all shared vocabulary. The four-KPI-card row is gone from this screen; the KPI stat-card pattern stays available in Design References for the ticket 08+ dashboard variant.
 
 ### CurriculumStudioPage — curriculum review workspace
 
@@ -120,21 +125,24 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 - **Structure tree:** selected module `bg-primary-cobalt-light text-primary-cobalt`; selected sequence uses a neutral surface; dots use `bg-primary-cobalt` for the active row and `bg-slate-grey-border` for pending rows.
 - **Detail tabs:** Informations, Compétences, Séances, Ressources use a cobalt bottom border for the active tab and neutral text/surfaces otherwise.
 - **Right rail:** summary, curriculum state, and actions use the standard `rounded-lg border border-border bg-surface` card; Validé/Brouillon remain neutral badges; only the authority action is cobalt.
-- **AI draft:** use the shared dashed `border-synthesis-purple-border` treatment with the `[Proposition IA — À valider]` tag; do not use status colors for curriculum readiness.
+- **AI draft grammar (07 §6 full states):** dashed `border-synthesis-purple-border` + `bg-synthesis-purple-light/40` container with the shared `AiDraftTag` component — `[Proposition IA — À valider]` for untouched drafts, `[Proposition IA — Modifiée]` after a Formateur retouch; a retouch or an empty blur never clears the tag by itself, only the explicit accept action (« Accepter sans retouche » / « Accepter la proposition ») moves a proposal to the settled solid look; no status colors for curriculum readiness.
+- **Pre-approval audit grid:** items computed from page state (documents déposés, concordance horaire via the écart, séquences sans code/référence, propositions IA restantes) — never static pass rows; the formal approve button is disabled with a caption while an audit item is unresolved.
+- **Example-data caption:** while document upload/extraction is not wired, the page header carries a muted « Données d'exemple » line — remove it when the ticket-04 backend items land.
 - **Session preview:** compact neutral cards with cobalt sequence numbers and source-safe labels; do not invent readiness statuses or mock official totals.
 
 ### SubjectListPage — table + status badge
 
 - **File:** `apps/web/src/features/subjects/SubjectListPage.tsx` (built in `c5f24cd`)
-- **Role:** subjects table (code, name, audience, planned hours, status, updatedAt) with Modifier / Archiver–Réactiver actions, empty state, error card with retry.
+- **Role:** breadcrumb « Accueil › Matières » + subjects table (code, name, audience, planned hours, status, updatedAt) with Modifier / Archiver–Réactiver actions, empty state, error card with retry.
 - **Table wrapper:** `mt-6 overflow-x-auto rounded-lg border border-border bg-surface shadow-sm`; header row `border-b border-border bg-surface-secondary` with `px-4 py-3 text-xs font-medium text-text-secondary` cells; body rows `border-b border-border-light last:border-b-0`; code cell `px-4 py-3 font-mono text-xs text-text-primary`.
 - **StatusBadge (neutral — 07 §11):** `inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium` with `border-border bg-surface-secondary text-text-secondary` (Active) / `border-border-light bg-surface-secondary text-text-muted` (Archivée). No status colors — reserved for the support board.
-- **Empty state / loading:** card pattern above; **error card:** `rounded-lg border border-status-red-border bg-status-red-light p-8 shadow-sm` with Réessayer button (white on red-light, `border-status-red-border text-status-red`).
+- **Empty state:** icon-circle pattern (`mx-auto h-12 w-12 rounded-full bg-surface-secondary` + slate icon + cobalt CTA) matching the studio/dashboard; loading card as the shared pattern; **error card:** `rounded-lg border border-status-red-border bg-status-red-light p-8 shadow-sm` with Réessayer button (white on red-light, `border-status-red-border text-status-red`).
 
 ### SubjectFormPage — create & edit (shared)
 
 - **File:** `apps/web/src/features/subjects/SubjectFormPage.tsx` (built in `c5f24cd`)
 - **Role:** one form for both create and edit (`/formateur/subjects/new` and `:subjectId/edit`), max-w-2xl; fields code (uppercase mono), name, target audience, planned hours (number 1–999), optional description textarea.
+- **Breadcrumb:** Accueil › Matières › {form title} — the middle crumb links back to the list.
 - **Inputs:** shared text input; code adds `font-mono uppercase`; textarea adds `h-auto py-2` with `rows={3}`.
 - **Validation:** contracts `subjectCreateInputSchema` client-side (zodResolver); server `VALIDATION_FAILED` details mapped back to fields (`body` and unknown fields → root banner).
 - **Buttons:** primary submit + secondary Annuler (shared vocabulary).
@@ -142,6 +150,6 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 
 ### StubPage — placeholder for later tickets
 
-- **File:** `apps/web/src/layout/StubPage.tsx` (built in `c5f24cd`)
-- **Role:** placeholder for Formateur workflow areas built by later tickets (dashboard, curriculum studio, session planner, cohorts, board, AI runs, settings).
-- **Classes:** card pattern `rounded-lg border border-border bg-surface p-8 text-center shadow-sm` + footnote `mt-4 text-xs font-medium text-text-muted` (« Cet espace sera activé dans un ticket ultérieur. »).
+- **File:** `apps/web/src/layout/StubPage.tsx` (built in `c5f24cd`, re-laid out 2026-11-13 to the shared page grammar)
+- **Role:** placeholder for Formateur workflow areas built by later tickets (session planner, cohorts, board, AI runs, settings) — breadcrumb + page header + an honest « Espace en préparation » card with an icon-tile empty state and a back link to the dashboard.
+- **Classes:** header per the shared page pattern; card `rounded-lg border border-border bg-surface p-5 shadow-sm`; empty-state box `mt-4 flex items-start gap-3 rounded-md border border-border bg-surface-secondary p-4` with slate icon tile `flex h-10 w-10 … rounded-md bg-surface text-slate-grey` (`Construction` icon); back link `mt-4 inline-flex items-center gap-1 text-xs font-medium text-primary-cobalt hover:underline` + `ArrowLeft h-3.5 w-3.5`; footnote `mt-1 text-xs text-text-muted` (« Aucune donnée n'est simulée. »).

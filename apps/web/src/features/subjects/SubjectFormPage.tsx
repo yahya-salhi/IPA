@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, Link } from "react-router-dom";
 import { subjectCreateInputSchema, type SubjectCreateInput } from "@ipa/contracts";
 import { ApiError } from "../../api/api-client";
 import { createSubject, fetchSubject, updateSubject } from "./subject-api";
@@ -133,6 +133,22 @@ export function SubjectFormPage() {
 
   return (
     <div className="max-w-2xl">
+      <nav
+        aria-label="Fil d’Ariane"
+        className="mb-3 flex items-center gap-2 text-xs text-text-muted"
+      >
+        <Link to="/formateur/dashboard" className="transition-colors hover:text-text-secondary">
+          Accueil
+        </Link>
+        <span aria-hidden="true">›</span>
+        <Link to="/formateur/subjects" className="transition-colors hover:text-text-secondary">
+          Matières
+        </Link>
+        <span aria-hidden="true">›</span>
+        <span className="text-text-secondary">
+          {isEdit ? "Modifier la matière" : "Nouvelle matière"}
+        </span>
+      </nav>
       <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
         {isEdit ? "Modifier la matière" : "Nouvelle matière"}
       </h1>

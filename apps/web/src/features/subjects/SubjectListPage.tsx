@@ -1,4 +1,4 @@
-import { Archive, Plus, RotateCcw } from "lucide-react";
+import { Archive, BookOpen, Plus, RotateCcw } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { Subject } from "@ipa/contracts";
@@ -80,6 +80,16 @@ export function SubjectListPage() {
 
   return (
     <div>
+      <nav
+        aria-label="Fil d’Ariane"
+        className="mb-3 flex items-center gap-2 text-xs text-text-muted"
+      >
+        <Link to="/formateur/dashboard" className="transition-colors hover:text-text-secondary">
+          Accueil
+        </Link>
+        <span aria-hidden="true">›</span>
+        <span className="text-text-secondary">Matières</span>
+      </nav>
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-text-primary">Matières</h1>
@@ -106,18 +116,24 @@ export function SubjectListPage() {
 
       {subjects.length === 0 ? (
         <section className="mt-6 rounded-lg border border-border bg-surface p-8 text-center shadow-sm">
-          <h2 className="text-lg font-semibold tracking-tight text-text-primary">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-surface-secondary text-text-muted">
+            <BookOpen className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="mt-4 text-lg font-semibold tracking-tight text-text-primary">
             Aucune matière pour l'instant
           </h2>
-          <p className="mt-2 text-sm text-text-secondary">
+          <p className="mx-auto mt-1 max-w-md text-sm text-text-secondary">
             Créez la première matière pour préparer son curriculum et ses séances.
           </p>
-          <Link
-            to="/formateur/subjects/new"
-            className="mt-4 inline-flex h-9 items-center rounded-md bg-primary-cobalt px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover"
-          >
-            Créer la première matière
-          </Link>
+          <div className="mt-6">
+            <Link
+              to="/formateur/subjects/new"
+              className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-cobalt px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Créer la première matière
+            </Link>
+          </div>
         </section>
       ) : (
         <section className="mt-6 overflow-x-auto rounded-lg border border-border bg-surface shadow-sm">

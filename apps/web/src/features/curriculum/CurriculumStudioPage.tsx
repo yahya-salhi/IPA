@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -25,6 +25,9 @@ import { subjectKeys } from "../subjects/subject-keys";
 type StudioStep = "importer" | "analyser" | "reviser" | "approuver";
 type CurriculumTab = "informations" | "competences" | "seances" | "ressources";
 
+/** AI-draft visual grammar states (context/07 §6): draft → edited → accepted. */
+type AiDraftState = "draft" | "edited" | "accepted";
+
 interface SourceDoc {
   id: string;
   type: "pdm" | "guide_pedagogique" | "guide_evaluation";
@@ -34,8 +37,6 @@ interface SourceDoc {
   size?: string;
   hash?: string;
   pageCount?: number;
-  uploadedAt?: string;
-  status: "vide" | "analyse" | "valide";
 }
 
 interface SequenceItem {
@@ -46,9 +47,27 @@ interface SequenceItem {
   objectives: string[];
   competencyCode: string;
   pdmReference: string;
-  isDraftAi?: boolean;
+  aiState?: AiDraftState;
   seancesCount: number;
   formateurNote?: string;
+}
+
+function isAiPending(sequence: SequenceItem): boolean {
+  return sequence.aiState === "draft" || sequence.aiState === "edited";
+}
+
+function aiTagLabel(sequence: SequenceItem): string {
+  return sequence.aiState === "edited"
+    ? "[Proposition IA — Modifiée]"
+    : "[Proposition IA — À valider]";
+}
+
+function AiDraftTag({ label }: { label: string }) {
+  return (
+    <span className="inline-flex items-center rounded-sm border border-synthesis-purple-border bg-synthesis-purple-light px-2 py-0.5 font-mono text-xs text-synthesis-purple-dark">
+      {label}
+    </span>
+  );
 }
 
 interface ModuleItem {
@@ -72,8 +91,6 @@ const DEFAULT_SOURCES: SourceDoc[] = [
     size: "2.4 Mo",
     hash: "sha256-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     pageCount: 38,
-    uploadedAt: "12 nov. 2026, 10:14",
-    status: "valide",
   },
   {
     id: "doc-gp",
@@ -85,8 +102,6 @@ const DEFAULT_SOURCES: SourceDoc[] = [
     size: "1.1 Mo",
     hash: "sha256-4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
     pageCount: 52,
-    uploadedAt: "12 nov. 2026, 10:16",
-    status: "valide",
   },
   {
     id: "doc-ge",
@@ -98,8 +113,6 @@ const DEFAULT_SOURCES: SourceDoc[] = [
     size: "640 Ko",
     hash: "sha256-ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
     pageCount: 8,
-    uploadedAt: "12 nov. 2026, 10:17",
-    status: "valide",
   },
 ];
 
@@ -149,7 +162,7 @@ const INITIAL_MODULES: ModuleItem[] = [
         pdmReference: "PDM p. 21",
         competencyCode: "COMP-MI-01.3",
         seancesCount: 4,
-        isDraftAi: true,
+        aiState: "draft",
         objectives: [
           "Dimensionner un bloc d'alimentation selon la charge crête du système",
           "Appliquer les consignes de sécurité électrostatique (ESD) en atelier",
@@ -203,7 +216,7 @@ const INITIAL_MODULES: ModuleItem[] = [
         pdmReference: "PDM p. 30",
         competencyCode: "COMP-MI-02.3",
         seancesCount: 5,
-        isDraftAi: true,
+        aiState: "draft",
         objectives: [
           "Établir un plan de maintenance préventive pour parc informatique",
           "Réaliser un clonage d'image système pré-dépannage",
@@ -276,10 +289,7 @@ export function CurriculumStudioPage() {
   });
 
   const subjects = subjectsQuery.data ?? [];
-  const activeSubject =
-    subjects.find((s) => s.id === subjectId) ??
-    subjects.find((s) => s.code.toUpperCase() === "MAIN-INFO") ??
-    subjects[0];
+  const activeSubject = subjects.find((s) => s.id === subjectId) ?? subjects[0];
 
   const [currentStep, setCurrentStep] = useState<StudioStep>("reviser");
   // Static transcription of the mockup's source list for now — the setter
@@ -291,11 +301,56 @@ export function CurriculumStudioPage() {
   const [activeCurriculumTab, setActiveCurriculumTab] = useState<CurriculumTab>("informations");
   const [isApproved, setIsApproved] = useState<boolean>(false);
   const [approvedTimestamp, setApprovedTimestamp] = useState<string | null>(null);
+  const amendmentInputRef = useRef<HTMLInputElement>(null);
 
   // Calculate hour totals for deterministic reconciliation (spec4 §2.1 & §4.1)
   const totalAllocatedHours = modules.reduce((sum, m) => sum + m.hours, 0);
   const subjectPlannedHours = activeSubject?.plannedHours ?? 200;
   const hourDelta = totalAllocatedHours - subjectPlannedHours;
+  const allSequences = modules.flatMap((mod) => mod.sequences);
+  const sequenceCount = allSequences.length;
+  const seancesCount = allSequences.reduce((sum, seq) => sum + seq.seancesCount, 0);
+  const competencyCodeCount = new Set(allSequences.map((seq) => seq.competencyCode).filter(Boolean))
+    .size;
+  const untraceableCount = allSequences.filter(
+    (seq) => !seq.competencyCode || !seq.pdmReference,
+  ).length;
+  const pendingAiCount = allSequences.filter(isAiPending).length;
+  const uploadedCount = sources.filter((doc) => doc.filename).length;
+  const canApprove =
+    uploadedCount === sources.length &&
+    hourDelta === 0 &&
+    untraceableCount === 0 &&
+    pendingAiCount === 0;
+
+  // Pre-approval audit grid — computed from the current state, never static rows
+  const auditItems: Array<{ pass: boolean; text: string }> = [
+    {
+      pass: uploadedCount === sources.length,
+      text: `${uploadedCount}/${sources.length} documents sources officiels enregistrés et certifiés par empreinte SHA-256`,
+    },
+    {
+      pass: hourDelta === 0,
+      text:
+        hourDelta === 0
+          ? `Concordance horaire déterministe validée (${totalAllocatedHours} h réparties = ${subjectPlannedHours} h prévues)`
+          : `Concordance horaire à résoudre : ${totalAllocatedHours} h réparties pour ${subjectPlannedHours} h prévues (écart de ${hourDelta > 0 ? `+${hourDelta}` : hourDelta} h)`,
+    },
+    {
+      pass: untraceableCount === 0,
+      text:
+        untraceableCount === 0
+          ? "Traçabilité intégrale des compétences cibles vers les paragraphes du PDM"
+          : `${untraceableCount} séquence(s) sans code de compétence ou référence source vérifiable`,
+    },
+    {
+      pass: pendingAiCount === 0,
+      text:
+        pendingAiCount === 0
+          ? "Propositions d'extraction examinées et avenants Formateur enregistrés"
+          : `${pendingAiCount} proposition(s) IA restent à valider par le Formateur`,
+    },
+  ];
 
   const fallbackModule = INITIAL_MODULES[0];
   if (!fallbackModule) {
@@ -320,13 +375,34 @@ export function CurriculumStudioPage() {
     );
   }
 
-  function handleAddAmendment(sequenceId: string, note: string) {
+  function handleAcceptProposal(sequenceId: string) {
     setModules((prev) =>
       prev.map((mod) => ({
         ...mod,
         sequences: mod.sequences.map((seq) =>
-          seq.id === sequenceId ? { ...seq, formateurNote: note, isDraftAi: false } : seq,
+          seq.id === sequenceId ? { ...seq, aiState: "accepted" as const } : seq,
         ),
+      })),
+    );
+  }
+
+  // Saving an amendment never clears the AI-draft grammar on its own (context/07 §6):
+  // a retouch on a pending proposal marks it « Modifiée », an empty blur changes nothing.
+  function handleSaveAmendment(sequenceId: string, rawValue: string) {
+    const note = rawValue.trim();
+    setModules((prev) =>
+      prev.map((mod) => ({
+        ...mod,
+        sequences: mod.sequences.map((seq) => {
+          if (seq.id !== sequenceId || (seq.formateurNote ?? "") === note) {
+            return seq;
+          }
+          const next: SequenceItem = { ...seq, formateurNote: note || undefined };
+          if (note && (seq.aiState === "draft" || seq.aiState === "edited")) {
+            next.aiState = "edited";
+          }
+          return next;
+        }),
       })),
     );
   }
@@ -368,7 +444,7 @@ export function CurriculumStudioPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
-            Studio Curriculum
+            Curriculum Studio
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
             Importez le programme officiel (PDM, Guides), inspectez la proposition d'extraction et
@@ -384,7 +460,7 @@ export function CurriculumStudioPage() {
             Aucune matière active
           </h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-text-secondary">
-            Le Studio Curriculum s'exécute dans le contexte d'une matière officielle. Créez d'abord
+            Le Curriculum Studio s'exécute dans le contexte d'une matière officielle. Créez d'abord
             une matière pour y déposer son PDM et ses guides pédagogiques.
           </p>
           <div className="mt-6">
@@ -417,14 +493,16 @@ export function CurriculumStudioPage() {
             aria-label="Fil d’Ariane"
             className="mb-3 flex items-center gap-2 text-xs text-text-muted"
           >
-            <span>Accueil</span>
+            <Link to="/formateur/dashboard" className="transition-colors hover:text-text-secondary">
+              Accueil
+            </Link>
             <span aria-hidden="true">›</span>
             <span className="text-text-secondary">Curriculum Studio</span>
           </nav>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <BookOpen className="h-7 w-7 shrink-0 text-primary-cobalt" aria-hidden="true" />
             <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
-              Curriculum Studio — {activeSubject?.name ?? "Maintenance informatique"}
+              Curriculum Studio — {activeSubject?.name}
             </h1>
             {isApproved ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-2.5 py-0.5 text-xs font-medium text-text-secondary">
@@ -440,6 +518,9 @@ export function CurriculumStudioPage() {
           <p className="mt-1 text-sm text-text-secondary">
             Concevez et validez le programme de votre module en toute confiance.
           </p>
+          <p className="mt-2 text-xs text-text-muted">
+            Données d'exemple — l'import réel des documents officiels n'est pas encore connecté.
+          </p>
         </div>
 
         {/* Subject Context Selector */}
@@ -447,10 +528,8 @@ export function CurriculumStudioPage() {
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-text-muted">Matière :</span>
             <div className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text-primary shadow-sm">
-              <span className="font-mono text-xs text-primary-cobalt">
-                {activeSubject?.code ?? "MAIN-INFO"}
-              </span>{" "}
-              — {activeSubject?.name ?? "Maintenance Informatique"}
+              <span className="font-mono text-xs text-primary-cobalt">{activeSubject?.code}</span> —{" "}
+              {activeSubject?.name}
             </div>
           </div>
         )}
@@ -464,9 +543,7 @@ export function CurriculumStudioPage() {
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
           {stepsList.map((step, index) => {
             const isCurrent = currentStep === step.id;
-            const isPassed =
-              stepsList.findIndex((s) => s.id === currentStep) > index ||
-              (isApproved && step.id !== "approuver");
+            const isPassed = stepsList.findIndex((s) => s.id === currentStep) > index || isApproved;
 
             return (
               <div key={step.id} className="flex min-w-0 items-center">
@@ -557,7 +634,7 @@ export function CurriculumStudioPage() {
                         <p className="text-text-muted mt-0.5">
                           {doc.size} · {doc.pageCount} pages analysées
                         </p>
-                        <p className="text-text-muted mt-1 font-mono text-[11px] truncate">
+                        <p className="text-text-muted mt-1 font-mono text-xs truncate">
                           {doc.hash}
                         </p>
                       </div>
@@ -583,12 +660,14 @@ export function CurriculumStudioPage() {
 
             <div className="mt-6 flex items-center justify-between border-t border-border pt-4">
               <span className="text-xs text-text-muted">
-                3 documents requis · Traçabilité garantie par hash cryptographique
+                {uploadedCount}/{sources.length} documents requis déposés · Traçabilité garantie par
+                hash cryptographique
               </span>
               <button
                 type="button"
                 onClick={() => setCurrentStep("analyser")}
-                className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-cobalt px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover"
+                disabled={uploadedCount !== sources.length}
+                className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-cobalt px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Lancer l'analyse d'extraction
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -614,16 +693,15 @@ export function CurriculumStudioPage() {
             <div className="mt-6 rounded-lg border border-dashed border-synthesis-purple-border bg-synthesis-purple-light/40 p-5">
               <div className="flex items-start justify-between">
                 <div>
-                  <span className="inline-flex items-center rounded-sm border border-synthesis-purple-border bg-synthesis-purple-light px-2 py-0.5 font-mono text-xs text-synthesis-purple-dark">
-                    [Proposition IA — À valider]
-                  </span>
+                  <AiDraftTag label="[Proposition IA — À valider]" />
                   <h3 className="mt-2 text-sm font-semibold text-text-primary">
                     Découpage curriculaire extrait du PDM
                   </h3>
                   <p className="mt-1 text-sm text-text-secondary">
-                    L'extraction a repéré 3 modules d'enseignement pour un volume total proposé de
-                    200 heures, répartis en 9 séquences pédagogiques et 24 séances associées. Chaque
-                    compétence est directement reliée à son paragraphe officiel.
+                    L'extraction a repéré {modules.length} modules d'enseignement pour un volume
+                    total proposé de {totalAllocatedHours} heures, répartis en {sequenceCount}{" "}
+                    séquences pédagogiques et {seancesCount} séances associées. Chaque compétence
+                    est directement reliée à son paragraphe officiel.
                   </p>
                 </div>
               </div>
@@ -646,9 +724,12 @@ export function CurriculumStudioPage() {
                     <td className="px-4 py-3 text-text-secondary">
                       Texte natif · 0 page scannée bloquante
                     </td>
-                    <td className="px-4 py-3">3 modules · 9 séquences · 12 compétences</td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex items-center rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+                      {modules.length} modules · {sequenceCount} séquences · {competencyCodeCount}{" "}
+                      compétences
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="inline-flex items-center rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-xs font-medium text-text-secondary">
                         Conforme
                       </span>
                     </td>
@@ -664,7 +745,7 @@ export function CurriculumStudioPage() {
                       24 démarches didactiques · Inventaire matériel requis
                     </td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex items-center rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+                      <span className="inline-flex items-center rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-xs font-medium text-text-secondary">
                         Conforme
                       </span>
                     </td>
@@ -676,7 +757,7 @@ export function CurriculumStudioPage() {
                     </td>
                     <td className="px-4 py-3">9 grilles d'évaluation · Critères de réussite</td>
                     <td className="px-4 py-3">
-                      <span className="inline-flex items-center rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+                      <span className="inline-flex items-center rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-xs font-medium text-text-secondary">
                         Conforme
                       </span>
                     </td>
@@ -765,7 +846,7 @@ export function CurriculumStudioPage() {
                                 type="button"
                                 onClick={() => setSelectedSequenceId(seq.id)}
                                 className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                                  seq.isDraftAi
+                                  isAiPending(seq)
                                     ? "border border-dashed border-synthesis-purple-border bg-synthesis-purple-light/40 text-text-primary"
                                     : isSequenceSelected
                                       ? "bg-surface-secondary text-text-primary"
@@ -774,7 +855,7 @@ export function CurriculumStudioPage() {
                               >
                                 <span
                                   className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                                    seq.isDraftAi
+                                    isAiPending(seq)
                                       ? "bg-synthesis-purple"
                                       : isSequenceSelected
                                         ? "bg-primary-cobalt"
@@ -786,9 +867,9 @@ export function CurriculumStudioPage() {
                                     {seq.code} · {seq.title}
                                   </span>
                                   <span className="block text-text-muted">{seq.hours} h</span>
-                                  {seq.isDraftAi && (
-                                    <span className="mt-1 inline-flex items-center rounded-sm border border-dashed border-synthesis-purple-border bg-synthesis-purple-light px-2 py-0.5 font-mono text-xs text-synthesis-purple-dark">
-                                      [Proposition IA — À valider]
+                                  {isAiPending(seq) && (
+                                    <span className="mt-1 block">
+                                      <AiDraftTag label={aiTagLabel(seq)} />
                                     </span>
                                   )}
                                 </span>
@@ -813,7 +894,11 @@ export function CurriculumStudioPage() {
           </section>
 
           <section className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm lg:col-span-6">
-            <div className="grid grid-cols-2 border-b border-border sm:grid-cols-4">
+            <div
+              role="tablist"
+              aria-label="Sections du module"
+              className="grid grid-cols-2 border-b border-border sm:grid-cols-4"
+            >
               {(
                 [
                   ["informations", "Informations", FileCheck2],
@@ -825,7 +910,10 @@ export function CurriculumStudioPage() {
                 <button
                   key={tab}
                   type="button"
-                  aria-pressed={activeCurriculumTab === tab}
+                  id={`tab-${tab}`}
+                  role="tab"
+                  aria-selected={activeCurriculumTab === tab}
+                  aria-controls="module-detail-panel"
                   onClick={() => setActiveCurriculumTab(tab)}
                   className={`flex items-center justify-center gap-2 border-b-2 px-2 py-3 text-xs font-medium transition-colors sm:text-sm ${
                     activeCurriculumTab === tab
@@ -860,26 +948,26 @@ export function CurriculumStudioPage() {
               </div>
             </div>
 
-            <div className="min-h-64 p-4 sm:p-5">
+            <div
+              id="module-detail-panel"
+              role="tabpanel"
+              aria-labelledby={`tab-${activeCurriculumTab}`}
+              className="min-h-64 p-4 sm:p-5"
+            >
               {activeCurriculumTab === "informations" && (
                 <div className="space-y-5">
-                  {selectedSequence.isDraftAi && (
+                  {isAiPending(selectedSequence) && (
                     <div className="rounded-lg border border-dashed border-synthesis-purple-border bg-synthesis-purple-light/40 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center rounded-sm border border-synthesis-purple-border bg-synthesis-purple-light px-2 py-0.5 font-mono text-xs text-synthesis-purple-dark">
-                          [Proposition IA — À valider]
-                        </span>
+                        <AiDraftTag label={aiTagLabel(selectedSequence)} />
                         <button
                           type="button"
-                          onClick={() =>
-                            handleAddAmendment(
-                              selectedSequence.id,
-                              "Validé sans modification par le Formateur",
-                            )
-                          }
+                          onClick={() => handleAcceptProposal(selectedSequence.id)}
                           className="text-xs font-medium text-primary-cobalt hover:underline"
                         >
-                          Accepter sans retouche
+                          {selectedSequence.aiState === "edited"
+                            ? "Accepter la proposition"
+                            : "Accepter sans retouche"}
                         </button>
                       </div>
                       <p className="mt-2 text-xs text-text-secondary">
@@ -921,7 +1009,7 @@ export function CurriculumStudioPage() {
                         Compétences visées
                       </h3>
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <span className="inline-flex items-center rounded-full border border-primary-cobalt-border bg-primary-cobalt-light px-3 py-1 font-mono text-xs text-primary-cobalt">
+                        <span className="inline-flex items-center rounded-sm border border-border bg-surface-secondary px-2 py-0.5 font-mono text-xs text-text-secondary">
                           {selectedSequence.competencyCode}
                         </span>
                       </div>
@@ -953,17 +1041,23 @@ export function CurriculumStudioPage() {
                       <input
                         key={selectedSequence.id}
                         id="formateur-amendment"
+                        ref={amendmentInputRef}
                         type="text"
                         defaultValue={selectedSequence.formateurNote ?? ""}
                         placeholder="Ajouter une adaptation pour ce centre"
                         onBlur={(event) =>
-                          handleAddAmendment(selectedSequence.id, event.target.value)
+                          handleSaveAmendment(selectedSequence.id, event.target.value)
                         }
                         className="h-9 min-w-0 flex-1 rounded-md border border-border bg-surface px-3 text-sm text-text-primary outline-none focus:border-transparent focus:ring-2 focus:ring-primary-cobalt"
                       />
                       <button
                         type="button"
-                        onClick={() => setActiveCurriculumTab("informations")}
+                        onClick={() =>
+                          handleSaveAmendment(
+                            selectedSequence.id,
+                            amendmentInputRef.current?.value ?? "",
+                          )
+                        }
                         className="h-9 rounded-md border border-border bg-white px-3 text-xs font-medium text-text-primary transition-colors hover:bg-surface-secondary"
                       >
                         Enregistrer
@@ -1077,20 +1171,8 @@ export function CurriculumStudioPage() {
                 {[
                   ["Total des heures", `${totalAllocatedHours} h`],
                   ["Modules", String(modules.length)],
-                  [
-                    "Séquences",
-                    String(modules.reduce((count, mod) => count + mod.sequences.length, 0)),
-                  ],
-                  [
-                    "Séances estimées",
-                    String(
-                      modules.reduce(
-                        (count, mod) =>
-                          count + mod.sequences.reduce((sum, seq) => sum + seq.seancesCount, 0),
-                        0,
-                      ),
-                    ),
-                  ],
+                  ["Séquences", String(sequenceCount)],
+                  ["Séances estimées", String(seancesCount)],
                 ].map(([label, value]) => (
                   <div
                     key={label}
@@ -1202,7 +1284,7 @@ export function CurriculumStudioPage() {
                     setActiveCurriculumTab("informations");
                   }}
                   className={`flex items-center justify-between gap-3 rounded-md border p-3 text-left transition-colors ${
-                    seq.isDraftAi
+                    isAiPending(seq)
                       ? "border-dashed border-synthesis-purple-border bg-synthesis-purple-light/40"
                       : "border-border bg-surface hover:bg-surface-secondary"
                   }`}
@@ -1218,9 +1300,9 @@ export function CurriculumStudioPage() {
                       <span className="mt-1 block text-xs text-text-muted">
                         {seq.seancesCount} séances estimées
                       </span>
-                      {seq.isDraftAi && (
-                        <span className="mt-1 inline-flex items-center rounded-sm border border-synthesis-purple-border bg-synthesis-purple-light px-2 py-0.5 font-mono text-xs text-synthesis-purple-dark">
-                          [Proposition IA — À valider]
+                      {isAiPending(seq) && (
+                        <span className="mt-1 block">
+                          <AiDraftTag label={aiTagLabel(seq)} />
                         </span>
                       )}
                     </span>
@@ -1253,29 +1335,22 @@ export function CurriculumStudioPage() {
                 Grille d'audit pré-approbation :
               </h3>
               <ul className="mt-3 space-y-2.5 text-xs text-text-secondary">
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-primary-cobalt" aria-hidden="true" />
-                  <span>
-                    3/3 documents sources officiels enregistrés et certifiés par empreinte SHA-256
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-primary-cobalt" aria-hidden="true" />
-                  <span>
-                    Concordance horaire déterministe validée ({totalAllocatedHours} h réparties ={" "}
-                    {subjectPlannedHours} h prévues)
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-primary-cobalt" aria-hidden="true" />
-                  <span>
-                    Traçabilité intégrale des compétences cibles vers les paragraphes du PDM
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-primary-cobalt" aria-hidden="true" />
-                  <span>Propositions d'extraction examinées et avenants Formateur enregistrés</span>
-                </li>
+                {auditItems.map((item) => (
+                  <li key={item.text} className="flex items-start gap-2">
+                    {item.pass ? (
+                      <CheckCircle2
+                        className="mt-0.5 h-4 w-4 shrink-0 text-primary-cobalt"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Clock
+                        className="mt-0.5 h-4 w-4 shrink-0 text-text-muted"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{item.text}</span>
+                  </li>
+                ))}
               </ul>
             </div>
 
@@ -1308,23 +1383,31 @@ export function CurriculumStudioPage() {
                 </div>
               </div>
             ) : (
-              <div className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-t border-border pt-4">
-                <button
-                  type="button"
-                  onClick={() => setCurrentStep("reviser")}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary"
-                >
-                  ← Revenir à la révision
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApprove}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-primary-cobalt px-6 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover"
-                >
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                  Approuver formellement le curriculum v1.0
-                </button>
-              </div>
+              <>
+                <div className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-t border-border pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep("reviser")}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary"
+                  >
+                    ← Revenir à la révision
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApprove}
+                    disabled={!canApprove}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-primary-cobalt px-6 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    Approuver formellement le curriculum v1.0
+                  </button>
+                </div>
+                {!canApprove && (
+                  <p className="mt-3 text-xs text-text-muted">
+                    Résolvez les points restants de la grille d'audit avant l'approbation.
+                  </p>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -12,7 +12,7 @@ Update this file after every completed feature. Any AI agent reading this should
 - **⬜ Next:** ticket **05 — Amendments & version progression** (blocked by ticket 04) ∥ ticket **02 execution** (server access)
 - **⛔ Blocked:** — (nothing)
 
-*Last updated: 2026-11-12*
+*Last updated: 2026-11-16*
 
 ---
 
@@ -200,6 +200,9 @@ Evidence: —
 - 2026-11-12 · Backup/restore scripts target the centre's Windows PowerShell 5.1 baseline and move binary `pg_dump -Fc` archives through `cmd /c` redirection — PowerShell pipelines re-encode streams as text and corrupt them.
 - 2026-11-12 · Post-Gate-1 polish per the Formateur's request: the dashboard stub became a mockup-styled landing (welcome banner, KPI cards, actions) built on **only real data** — subject count from the API, zeros and stated empty states elsewhere, no simulated figures; the login gained input icons, a password-reveal toggle, placeholders and a footer line, and the brand panels use CSS `color-mix` glows on the theme variables instead of image assets. All of it transcribed through the registry's Design References (our tokens, no traffic-light chips, no rejected variants).
 - 2026-11-12 · Local `npm run dev:api` fixed: it never loaded env vars (fail-fast crash on missing `DATABASE_URL`/`SESSION_SECRET`) and the compose postgres was unreachable from the host. The dev script now chains Node's `--env-file-if-exists` (root `.env` first, then `services/api/.env` whose localhost `DATABASE_URL` wins) and a committed, secret-free `docker-compose.override.yml` publishes postgres on **127.0.0.1:55432 only** — the database stays invisible on the LAN.
+- 2026-11-13 · Curriculum Studio review-round fixes (ticket 04 visual slice): §6 grammar completed (a Formateur retouch → « Proposition IA — Modifiée », never silently cleared — including on an empty blur), the pre-approval audit grid is computed from real page state with the approve button gated on it, the « Enregistrer » amendment button got a real handler, competency codes were unified to the §5 anchor badge, and an explicit example-data caption was added until the upload/extraction backend lands (its removal is part of that work).
+- 2026-11-13 · Dashboard re-transcribed at the project lead's request to match the Curriculum Studio's mockup fidelity: the « Gestion du Programme » mockup (ticket 04–05) replaces the post-Gate-1 welcome-banner landing. The void-indigo hero is retired from this screen (the hero variant stays mapped to the -1 mockup for ticket 08+), the four KPI cards give way to the mockup's Structure / Progression / Actions Rapides / Échéancier / Activités structure, and the real-data-only rule holds — zero progression ring, honest empty states, disabled future views, no simulated figures.
+- 2026-11-13 · Shell cleanup round after the layout audit: StubPage rebuilt on the shared page grammar (breadcrumb, header, honest « Espace en préparation » card with icon tile, back link), breadcrumbs added to the subjects pages, the subjects-list empty state moved to the icon-circle pattern, and the studio header given `flex-wrap`. Breadcrumbs now follow one rule everywhere — every crumb except the last links somewhere real (« Accueil » → dashboard) — documented in the registry's Shared Vocabulary.
 
 ---
 
