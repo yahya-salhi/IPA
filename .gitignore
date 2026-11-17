@@ -18,5 +18,8 @@ desktop.ini
 # Logs
 *.log
 
+# Browser tooling artifacts (playwright snapshots)
+.playwright-mcp/
+
 # Database backups — contain centre data, never commit
 storage/
