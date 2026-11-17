@@ -12,7 +12,7 @@ Update this file after every completed feature. Any AI agent reading this should
 - **⬜ Next:** ticket **05 — Amendments & version progression** (blocked by ticket 04) ∥ ticket **02 execution** (server access)
 - **⛔ Blocked:** — (nothing)
 
-*Last updated: 2026-11-16*
+*Last updated: 2026-11-17*
 
 ---
 
@@ -168,7 +168,7 @@ Evidence: —
 | `context/05-build-plan.md` | ✅ Current |
 | `context/06-ui-tokens.md` | ✅ Current |
 | `context/07-ui-rules.md` | ✅ Current |
-| `context/08-ui-registry.md` | ✅ Current — first entries 2026-11-12 (Formateur shell components + shared vocabulary) |
+| `context/08-ui-registry.md` | ✅ Current — updated 2026-11-17 (FormateurLayout + DashboardPage mockup-fidelity pass) |
 | `context/09-progress-tracker.md` | ✅ Current (this file) |
 | `AGENTS.md` | ✅ Current |
 
@@ -203,6 +203,8 @@ Evidence: —
 - 2026-11-13 · Curriculum Studio review-round fixes (ticket 04 visual slice): §6 grammar completed (a Formateur retouch → « Proposition IA — Modifiée », never silently cleared — including on an empty blur), the pre-approval audit grid is computed from real page state with the approve button gated on it, the « Enregistrer » amendment button got a real handler, competency codes were unified to the §5 anchor badge, and an explicit example-data caption was added until the upload/extraction backend lands (its removal is part of that work).
 - 2026-11-13 · Dashboard re-transcribed at the project lead's request to match the Curriculum Studio's mockup fidelity: the « Gestion du Programme » mockup (ticket 04–05) replaces the post-Gate-1 welcome-banner landing. The void-indigo hero is retired from this screen (the hero variant stays mapped to the -1 mockup for ticket 08+), the four KPI cards give way to the mockup's Structure / Progression / Actions Rapides / Échéancier / Activités structure, and the real-data-only rule holds — zero progression ring, honest empty states, disabled future views, no simulated figures.
 - 2026-11-13 · Shell cleanup round after the layout audit: StubPage rebuilt on the shared page grammar (breadcrumb, header, honest « Espace en préparation » card with icon tile, back link), breadcrumbs added to the subjects pages, the subjects-list empty state moved to the icon-circle pattern, and the studio header given `flex-wrap`. Breadcrumbs now follow one rule everywhere — every crumb except the last links somewhere real (« Accueil » → dashboard) — documented in the registry's Shared Vocabulary.
+- 2026-11-17 · At the project lead's request, the Formateur shell and dashboard were re-styled for full fidelity to the `Tableau de bord du formateur IA.png` mockup (after the login page received the same treatment on 11-16): sidebar brand header now uses the logo image + wordmark + baseline with cobalt-pill nav items; topbar became search-pill + bell count badge + theme toggle (inert placeholder) + FR pill (identity only in the sidebar); dashboard hero uses the approved `login-background.png` illustration with a contrast overlay and « CMFPG – Tunisie » caption; KPI cards, module chips, quick-action tiles, activity timeline and the formations donut adopt the mockup's multi-accent look — translated through existing tokens (`status-green/yellow`, `synthesis-purple`, `tutor-cyan`) with no raw hex. This deliberately relaxes §11 accent restraint on this screen; recorded in the registry's DashboardPage entry.
+- 2026-11-17 · Nav labels corrected back to the **spec4 / 07 §1 approved list** after a first pass had adopted the mockup's invented wording (Mes Programmes, Studio pédagogique, Gestion des apprenants…): `nav-items.ts` again carries Tableau de bord · Matières · Studio Curriculum · Planificateur de Séances · Cohortes & Apprenants · Progression & Preuves · Exécutions IA, with **Paramètres** rendered from `NAV_BOTTOM` in the sidebar's bottom section. The mockup's *visual* shell is kept (brand block, grouped-item chevrons, tall rows); only the naming follows the spec. Flagged: the DashboardPage file was reworked outside a session with raw-hex classes — pending token remediation (see registry).
 
 ---
 

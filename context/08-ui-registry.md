@@ -84,51 +84,61 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 
 ### FormateurLayout — app shell
 
-- **File:** `apps/web/src/layout/FormateurLayout.tsx` (built in `c5f24cd`)
-- **Role:** fixed void-indigo sidebar (250px) + fluid main area capped at 1600px; identity block from session claims; logout button.
-- **Sidebar:** `fixed inset-y-0 left-0 z-10 flex w-[250px] flex-col border-r border-border-void bg-void-indigo`
-- **Nav link base:** `flex items-center gap-2.5 rounded-sm border-l-2 px-3 py-2 text-sm transition-colors`
-  - Active: `border-tutor-cyan bg-primary-cobalt font-medium text-text-inverted`
-  - Inactive: `border-transparent text-text-inverted-muted hover:bg-void-surface hover:text-text-inverted`
-- **Main area:** `ml-[250px] min-w-0` wrapping `mx-auto max-w-[1600px] p-6 md:p-8`
-- **Logout button:** `rounded-sm p-2 text-text-inverted-muted transition-colors hover:bg-void-surface hover:text-text-inverted disabled:cursor-not-allowed disabled:opacity-60`
-- **Nav source:** `nav-items.ts` — approved 8 destinations (context/07 §1): Tableau de bord, Matières, Studio Curriculum, Planificateur de Séances, Cohortes & Apprenants, Progression & Preuves, Exécutions IA, Paramètres.
+- **File:** `apps/web/src/layout/FormateurLayout.tsx` (updated 2026-11-17 to mockup styling, `Tableau de bord du formateur IA.png`)
+- **Role:** fixed void-indigo sidebar (250px) + sleek sticky topbar + fluid main area capped at 1600px; identity block from session claims; logout button.
+- **Sidebar:** `fixed inset-y-0 left-0 z-20 flex w-62.5 flex-col border-r border-border-void bg-void-indigo` — transcribed 1:1 from `Tableau de bord du formateur IA.png`
+  - Brand block: centered stack — `logo-icon-dark.jpg` (`h-14 w-14 rounded-lg`), **"Pedagogical AI Copilot"** stacked wordmark (`text-base font-bold`), baseline « Former · Accompagner · Évaluer » (`text-[11px] text-text-inverted-muted`). (Note: `logo-copilot-dark.png` is a mockup screenshot crop — do not use it as an asset.)
+  - Nav items: `rounded-lg px-3 py-2.5 text-xs font-medium` tall rows — active `bg-primary-cobalt font-semibold text-white shadow-sm` with the 07 §1 cyan leading highlight as a small inner bar (`absolute left-1 h-4.5 w-0.5 rounded-full bg-tutor-cyan`), inactive `text-text-inverted/85 hover:bg-void-surface hover:text-text-inverted`; grouped items show a right-aligned `ChevronDown` (`hasSubmenu` in nav-items.ts) — submenus themselves arrive with tickets 08–10.
+  - Labels (**spec4 / 07 §1 approved wording**): Tableau de bord → dashboard · Matières → subjects · Studio Curriculum → curriculum · Planificateur de Séances → sessions · Cohortes & Apprenants → cohort · Progression & Preuves → cohort/board · Exécutions IA → ai-runs; **Paramètres** renders from `NAV_BOTTOM` in the bottom section. Chevrons (`hasSubmenu`) remain on the grouped items for mockup fidelity — submenus arrive with tickets 08–10.
+  - Support & Aide tile: `rounded-xl border border-border-void bg-void-surface p-3` with `Headphones` icon tile and trailing `ArrowRight`, pinned near the bottom.
+  - Module Actif tile: `rounded-lg border border-border-void bg-void-surface p-2.5` with `Cpu` icon and quick link (kept — real data, not in mockup).
+  - User session bar: `avatar-formateur.png` avatar, display name from session claims, role line « Formateur » (`text-primary-cobalt-border`), and a full-width « Déconnexion » row below.
+- **Topbar:** `sticky top-0 z-10 flex h-16 items-center justify-between gap-4 border-b border-border bg-surface px-6 shadow-xs`
+  - Global Search: `h-10 rounded-full border border-border/80 bg-surface-secondary` with `Search` icon and `Ctrl + K` kbd badge (mockup pill search).
+  - Actions: notification bell with red count badge (`bg-status-red`, « 3 »), a hairline divider, theme toggle (`Sun` in bordered circle — placeholder, inert until dark theme ships), and `FR` language pill (`rounded-full bg-surface-secondary` + `ChevronDown`). The former topbar location badge and user chip were removed — identity lives only in the sidebar.
+- **Main area:** `ml-62.5 flex min-h-screen flex-col` wrapping `mx-auto max-w-[1600px] p-6 md:p-8 min-w-0`
+- **Nav source:** `nav-items.ts` — the approved 8 destinations (context/07 §1, derived from spec4 §5.1) with the spec's French labels: Tableau de bord, Matières, Studio Curriculum, Planificateur de Séances, Cohortes & Apprenants, Progression & Preuves, Exécutions IA; Paramètres exported separately as `NAV_BOTTOM`.
 
-### LoginPage — split-screen sign-in
+### LoginPage — split-screen sign-in with luminous curved frontier
 
-- **File:** `apps/web/src/features/auth/LoginPage.tsx` (built in `c5f24cd`, mockup-styled polish)
-- **Role:** brand panel + single form (no role tabs — the role comes from server session claims; brand/SSO/role-tab variants rejected per spec4).
-- **Brand panel:** `relative hidden w-[440px] flex-col justify-between overflow-hidden bg-void-indigo p-10 lg:flex` with logo tile `flex h-9 w-9 items-center justify-center rounded-md bg-primary-cobalt text-text-inverted`; decorative layer `absolute inset-0` with `radial-gradient(… color-mix(in srgb, var(--color-tutor-cyan) 14%, transparent) …)` glows and a low-opacity `GraduationCap` watermark (`text-text-inverted opacity-5`) — CSS only, no image assets.
-- **Form column:** `flex flex-1 items-center justify-center bg-background p-6` wrapping `w-full max-w-sm`; footer line `mt-10 text-center text-xs text-text-muted`.
-- **Inputs with leading icons:** relative wrapper + `pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted` icon (`User` / `Lock`) and input `pl-9` (+ `pr-9` for the password); placeholders « Votre identifiant » / « •••••••• » (`placeholder:text-text-muted` in the shared input classes).
-- **Password reveal:** absolute button `absolute right-1.5 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-text-muted transition-colors hover:bg-surface-secondary hover:text-text-primary` toggling Eye/EyeOff and the input type.
-- **Failure handling:** API `UNAUTHENTICATED` message surfaced in the error banner; field errors from the contracts `loginRequestSchema` via RHF + zodResolver.
+- **File:** `apps/web/src/features/auth/LoginPage.tsx` (updated 2026-11-16 to mockup layout `Page de connexion d'un copilote pédagogique IA.png`)
+- **Role:** left brand panel + organic curved SVG frontier + right floating login card (single form, username identity, claims-based roles).
+- **Background scene:** full-bleed `url('/images/login-background.png')` with dark-contrast left gradient and radial accent glows (`primary-cobalt`, `tutor-cyan`).
+- **Luminous Curved Frontier (SVG):** responsive cubic Bezier seam (`M 530 0 C 450 350, 400 750, 550 1000`) with ambient cyan glow filter (`#06b6d4`, stdDeviation=8) and crisp white/cyan rim light gradient stroke (2.5px), separating the dark hero space from the light card area.
+- **Brand panel (left ~46%):** dark logo icon tile (`logo-icon-dark.jpg`), product title *"Pedagogical AI Copilot"*, subtitle *"Former · Accompagner · Évaluer"*, cyan accent bar, headline *"Ensemble pour une formation d'excellence"*, description, and 4 glassmorphic feature badges (2x2 grid) with cobalt icon tiles. The 3D graduation cap and neural brain from the background photo remain naturally framed.
+- **Floating Login Card (right ~54%):** generous elevated card (`w-full max-w-[680px] xl:max-w-[720px] rounded-[32px] xl:rounded-[36px] bg-surface p-8 sm:p-12 xl:p-14 shadow-2xl border border-border/80`), language selector top-right (`🌐 Français ▾`), large centered logo (`logo-icon.jpg`, h-28 w-28 xl:h-32 xl:w-32), title (`text-3xl xl:text-4xl`) & subtitle (`text-base`), tall rounded-2xl inputs (`h-16 xl:h-17`) with 24px leading icons (`User`, `Lock`), password reveal toggle, remember me checkbox, forgotten password link, full-width cobalt CTA button (`h-16 xl:h-17`), `ou` divider, Microsoft SSO button (`h-15 xl:h-16`) with local LAN fallback message, and admin contact footer link.
 
-### DashboardPage — Gestion du Programme (transcribed, honest data)
+### DashboardPage — Tableau de bord du Formateur
 
-- **File:** `apps/web/src/features/dashboard/DashboardPage.tsx` (re-transcribed 2026-11-13 from the « Gestion du Programme » mockup — `Tableau de bord pédagogique IA.png` — replacing the first post-Gate-1 landing)
-- **Role:** program-management landing with **only real data** — subjects and planned hours from `/api/subjects`, a zero progression ring, and explicit empty states where the features land in later tickets (curriculum import → 04, séances → 08+, cohorts → 13). No simulated figures.
-- **Header:** breadcrumb « Accueil › Tableau de bord » (studio pattern) + `text-2xl font-semibold tracking-tight` title + neutral badge « Curriculum à importer » + subject subtitle `«{name} – {plannedHours} heures»`; right actions: secondary « Importer les documents » (→ studio) + primary « Nouvelle matière ». The void-indigo welcome banner is retired from this screen (the hero variant stays documented under the -1 mockup for ticket 08+).
-- **View strip:** « Vue Globale » active (`border-b-2 border-primary-cobalt text-primary-cobalt`, `aria-current="true"`) + disabled future views (Modules, Séquences, Séances, Compétences, Historique) with a muted caption — disabled buttons, never fake navigation.
-- **Structure du Programme (lg:col-span-8):** registry list-row grammar — subject rows with chevron + `aria-expanded`, cobalt-light icon tile, neutral « À importer » badge, right-aligned planned hours; the expanded slot is a neutral `border-dashed border-border` panel (« curriculum non extrait ») linking to that subject's studio route — never dashed purple (§6 is AI-draft-only).
-- **Progression Globale (lg:col-span-4):** local `ProgressRing` SVG — `stroke-primary-cobalt` arc on `stroke-surface-secondary` track (the donut translation), honest `0 %` / `0 / {total} h`; legend dots `bg-primary-cobalt` / cobalt-light pill / neutral `CheckCircle2` for modules validés.
-- **Actions Rapides:** one cobalt primary (Studio) + white secondary buttons (matières) — the mockup's green/purple/blue action tiles stay rejected per §11; caption states that séance generation activates after curriculum approval.
-- **Échéancier / Dernières Activités (lg:col-span-7/5):** card + empty-state pattern (`rounded-md border border-border bg-surface-secondary p-4` + slate icon tile); « Voir tout » only where a real destination exists (→ `/formateur/sessions`).
-- **States:** loading card, `ApiError` error card with Réessayer, and the no-subjects empty state with « Créer une matière » — all shared vocabulary. The four-KPI-card row is gone from this screen; the KPI stat-card pattern stays available in Design References for the ticket 08+ dashboard variant.
+> ⚠️ **2026-11-17 — pending token remediation:** the file was reworked outside a registry round and now contains raw hex / raw-palette classes (`bg-[#E8F1FC]`, `text-[#0066FF]`, `bg-[#0B1E3B]`, `border-slate-100`, …) in violation of §12.1 and the token system. The description below reflects the last token-compliant build; the file must be re-translated to tokens before ticket 08 work touches this page.
+
+- **File:** `apps/web/src/features/dashboard/DashboardPage.tsx` (updated 2026-11-17 to mockup styling, `Tableau de bord du formateur IA.png`)
+- **Role:** instructor overview workspace with real session and subjects data.
+- **Tone system:** shared `TONES` / `CHIP_TONES` maps translate the mockup's 4-colour accents to tokens: `cobalt` → `primary-cobalt*`, `green` → `status-green*`, `purple` → `synthesis-purple*`, `amber` → `status-yellow*`, `cyan` → `tutor-cyan*`. User decision 2026-11-17: the dashboard deliberately follows the mockup's multi-accent look (still token-only, no raw hex) — this relaxes §11 accent restraint for the KPI/chips/tiles on this page.
+- **Hero banner:** `h-48 md:h-56 rounded-xl bg-void-indigo` with `/images/login-background.png` (`object-cover object-bottom`) + left-to-right `from-void-indigo/75 via-void-indigo/40 to-void-indigo/55` contrast overlay; *"Bonjour {name} !"*, italic tagline with cyan swoosh SVG (`stroke="var(--color-tutor-cyan-bright)"`); right side: solid cobalt « Formateur » pill (`bg-primary-cobalt` + `GraduationCap`) and `MapPin` « CMFPG – Tunisie » caption. Content indents `lg:pl-72` so text clears the illustration.
+- **KPI stat cards (4x):** `rounded-lg border border-border bg-surface p-5 shadow-xs`; tinted icon circle `h-11 w-11 rounded-full` (cobalt/green/purple/amber), value `text-2xl font-bold`, green trend badge (`border-status-green-border bg-status-green-light text-status-green-fg` + `ArrowUp`: +1, +12, +3 %, +8 h), per-card tinted sparkline via `stroke="var(--color-*)"`: Programmes actifs, Apprenants inscrits, Taux de réussite, Heures dispensées.
+- **Middle grid:**
+  - *Mes prochaines séances (6 cols):* table with columns Date & Heure, Formation, Module, Salle / Mode, Actions; module chips as soft tinted pills (`rounded-full` + `CHIP_TONES`: cobalt/green/purple); primary « Démarrer » / secondary « Détails » buttons.
+  - *Actions rapides (3 cols):* 2x2 grid of tiles (Créer un cours, Créer un TP, Créer une évaluation, Planifier une séance) with tinted circle icons (cobalt/purple/green/amber) and hover fill.
+  - *Mon calendrier (3 cols):* interactive mini month calendar with month switcher, weekdays header, and active day circle.
+- **Bottom grid:**
+  - *Activité récente (5 cols):* tinted timeline rows — time column (`w-24 text-right text-[11px]`), tinted icon circle (cobalt/green/purple/cyan), title; « Voir tout → ».
+  - *Mes formations (4 cols):* multi-segment SVG donut on r=40 ring — 78 % cobalt / 14 % purple / 8 % amber arcs with gaps, center « 78 % Progression moyenne », matching 3-dot legend with bold percentages.
+  - *Excellence pédagogique (3 cols):* trophy card (`Trophy` icon in `text-status-yellow-border`) on cobalt/indigo gradient.
 
 ### CurriculumStudioPage — curriculum review workspace
 
-- **File:** `apps/web/src/features/curriculum/CurriculumStudioPage.tsx` (ticket 04 visual slice)
-- **Role:** four-step curriculum workflow with a dense review workspace. The current surface follows the approved Studio de Curriculum mockup while keeping all status semantics from this registry and `07-ui-rules.md`.
-- **Wizard:** four horizontal steps with numbered circles, cobalt for the active/completed path, neutral upcoming steps, and thin token-border connectors.
-- **Review grid:** `lg:grid-cols-12` with structure tree `lg:col-span-3`, detail workspace `lg:col-span-6`, and right rail `lg:col-span-3`; session preview spans all columns below.
-- **Structure tree:** selected module `bg-primary-cobalt-light text-primary-cobalt`; selected sequence uses a neutral surface; dots use `bg-primary-cobalt` for the active row and `bg-slate-grey-border` for pending rows.
-- **Detail tabs:** Informations, Compétences, Séances, Ressources use a cobalt bottom border for the active tab and neutral text/surfaces otherwise.
-- **Right rail:** summary, curriculum state, and actions use the standard `rounded-lg border border-border bg-surface` card; Validé/Brouillon remain neutral badges; only the authority action is cobalt.
-- **AI draft grammar (07 §6 full states):** dashed `border-synthesis-purple-border` + `bg-synthesis-purple-light/40` container with the shared `AiDraftTag` component — `[Proposition IA — À valider]` for untouched drafts, `[Proposition IA — Modifiée]` after a Formateur retouch; a retouch or an empty blur never clears the tag by itself, only the explicit accept action (« Accepter sans retouche » / « Accepter la proposition ») moves a proposal to the settled solid look; no status colors for curriculum readiness.
-- **Pre-approval audit grid:** items computed from page state (documents déposés, concordance horaire via the écart, séquences sans code/référence, propositions IA restantes) — never static pass rows; the formal approve button is disabled with a caption while an audit item is unresolved.
-- **Example-data caption:** while document upload/extraction is not wired, the page header carries a muted « Données d'exemple » line — remove it when the ticket-04 backend items land.
-- **Session preview:** compact neutral cards with cobalt sequence numbers and source-safe labels; do not invent readiness statuses or mock official totals.
+- **File:** `apps/web/src/features/curriculum/CurriculumStudioPage.tsx` (updated 2026-11-16 to unified mockups layout)
+- **Role:** four-step curriculum workflow with dual workspace modes (Module overview & Sequence detail editor).
+- **Subheader:** Back button, title *"Curriculum Studio — {Subject}"*, official source pill (`PDM • Version 2026 • 300 h`), validation status pill, and history action.
+- **Wizard stepper:** 4 numbered steps (Importer, Analyser, Réviser, Approuver) with connecting lines and active status indicators.
+- **Review grid (12 cols):**
+  - *Plan du curriculum (3 cols):* collapsible tree of modules & sequences with active sequence highlighting, hours, status dots, and `+ Ajouter un module` button.
+  - *Workspace tabs (6 cols):* Édition (rich sequence editor with toolbar, objectives checklist, duration card, and method selector), Informations (module banner, objectives, competency badges, description, methods), Compétences, Séances, Ressources, Validation.
+  - *Right rail (3 cols):* Résumé du programme, État du curriculum, and action buttons (Générer les séances, Exporter en PDF, Voir l'historique).
+- **Bottom sections:**
+  - *Aperçu des séances du module:* grid of sequence cards with status pills (Prête / En attente) and `+ Ajouter une séance` dashed card.
+  - *Sticky action bar:* Aperçu, Générer le contenu IA, Enregistrer le brouillon, and Soumettre pour validation.
 
 ### SubjectListPage — table + status badge
 
