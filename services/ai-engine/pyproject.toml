@@ -1,0 +1,39 @@
+[project]
+name = "ipa-ai-engine"
+version = "0.0.0"
+description = "Local document parsing for the Intelligent Pedagogical Assistant"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.9",
+  "pdfplumber>=0.11",
+  "python-docx>=1.1",
+  "openpyxl>=3.1",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "ruff>=0.7",
+  "mypy>=1.13",
+  "types-openpyxl>=3.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true
+packages = ["ai_engine"]
+mypy_path = "src"
