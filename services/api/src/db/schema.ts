@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -9,6 +10,13 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
+import type {
+  ExtractedConflictValue,
+  IssueResolution,
+  IssueSeverity,
+  ProvenanceReference,
+  SourceCategory,
+} from "@ipa/contracts";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -68,4 +76,196 @@ export const auditEvents = pgTable(
       .default(sql`'{}'::jsonb`),
   },
   (table) => [index("audit_events_occurred_at_idx").on(table.occurredAt)],
+);
+
+export const sourceDocuments = pgTable(
+  "source_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    category: text("category").$type<SourceCategory>().notNull(),
+    title: text("title").notNull(),
+    originalFilename: text("original_filename").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    visibility: text("visibility").notNull().default("formateur"),
+    uploadedBy: uuid("uploaded_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("source_documents_subject_idx").on(table.subjectId)],
+);
+
+export const sourceDocumentVersions = pgTable(
+  "source_document_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => sourceDocuments.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    storageKey: text("storage_key").notNull(),
+    parserVersion: text("parser_version"),
+    extractionStatus: text("extraction_status").notNull().default("pending"),
+    extractedAt: timestamp("extracted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("source_document_versions_document_idx").on(table.documentId)],
+);
+
+export const curriculumVersions = pgTable(
+  "curriculum_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    status: text("status").notNull().default("draft"),
+    sourceSetHash: text("source_set_hash").notNull().default(""),
+    approvedBy: uuid("approved_by").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("curriculum_versions_subject_idx").on(table.subjectId)],
+);
+
+export const modules = pgTable(
+  "modules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    plannedHours: doublePrecision("planned_hours").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("modules_version_idx").on(table.curriculumVersionId)],
+);
+
+export const sequences = pgTable(
+  "sequences",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    moduleId: uuid("module_id")
+      .notNull()
+      .references(() => modules.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    plannedHours: doublePrecision("planned_hours").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("sequences_module_idx").on(table.moduleId)],
+);
+
+export const seances = pgTable(
+  "seances",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sequenceId: uuid("sequence_id")
+      .notNull()
+      .references(() => sequences.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    plannedMinutes: integer("planned_minutes").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("seances_sequence_idx").on(table.sequenceId)],
+);
+
+export const competencies = pgTable(
+  "competencies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    description: text("description").notNull(),
+    origin: text("origin").notNull().default("official"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("competencies_version_idx").on(table.curriculumVersionId)],
+);
+
+export const evaluationCriteria = pgTable(
+  "evaluation_criteria",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    description: text("description").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("evaluation_criteria_version_idx").on(table.curriculumVersionId)],
+);
+
+export const curriculumSourceLinks = pgTable(
+  "curriculum_source_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    fieldPath: text("field_path").notNull(),
+    documentVersionId: uuid("document_version_id")
+      .notNull()
+      .references(() => sourceDocumentVersions.id),
+    location: text("location").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("curriculum_source_links_field_idx").on(table.curriculumVersionId, table.fieldPath),
+  ],
+);
+
+export const curriculumIssues = pgTable(
+  "curriculum_issues",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    severity: text("severity").$type<IssueSeverity>().notNull(),
+    fieldPath: text("field_path").notNull(),
+    message: text("message").notNull(),
+    references: jsonb("source_references")
+      .$type<ProvenanceReference[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    competingReferences: jsonb("competing_references")
+      .$type<ProvenanceReference[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    conflictValues: jsonb("conflict_values")
+      .$type<ExtractedConflictValue[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    resolution: jsonb("resolution").$type<IssueResolution>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("curriculum_issues_version_idx").on(table.curriculumVersionId)],
 );
