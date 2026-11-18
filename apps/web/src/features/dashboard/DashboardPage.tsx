@@ -34,37 +34,32 @@ interface CardTheme {
   card: string;
   iconBg: string;
   stroke: string;
-  fillGrad: string;
   endDot: { x: number; y: number };
 }
 
 const CARD_THEMES: Record<AccentTone, CardTheme> = {
   cobalt: {
-    card: "bg-gradient-to-br from-white via-white to-blue-50/50 border-blue-100/70",
-    iconBg: "bg-gradient-to-br from-[#0066FF] to-[#0052CC]",
-    stroke: "#0066FF",
-    fillGrad: "rgba(0, 102, 255, 0.18)",
+    card: "bg-gradient-to-br from-surface via-surface to-primary-cobalt-light/50 border-primary-cobalt-border/70",
+    iconBg: "bg-gradient-to-br from-primary-cobalt to-primary-cobalt-hover",
+    stroke: "var(--color-primary-cobalt)",
     endDot: { x: 100, y: 6 },
   },
   green: {
-    card: "bg-gradient-to-br from-white via-white to-emerald-50/50 border-emerald-100/70",
-    iconBg: "bg-gradient-to-br from-[#10B981] to-[#059669]",
-    stroke: "#10B981",
-    fillGrad: "rgba(16, 185, 129, 0.18)",
+    card: "bg-gradient-to-br from-surface via-surface to-status-green-light/50 border-status-green-border/70",
+    iconBg: "bg-gradient-to-br from-status-green to-status-green-fg",
+    stroke: "var(--color-status-green)",
     endDot: { x: 100, y: 4 },
   },
   purple: {
-    card: "bg-gradient-to-br from-white via-white to-purple-50/50 border-purple-100/70",
-    iconBg: "bg-gradient-to-br from-[#8B5CF6] to-[#7C3AED]",
-    stroke: "#7C3AED",
-    fillGrad: "rgba(124, 58, 237, 0.18)",
+    card: "bg-gradient-to-br from-surface via-surface to-synthesis-purple-light/50 border-synthesis-purple-border/70",
+    iconBg: "bg-gradient-to-br from-synthesis-purple to-synthesis-purple-dark",
+    stroke: "var(--color-synthesis-purple)",
     endDot: { x: 100, y: 2 },
   },
   amber: {
-    card: "bg-gradient-to-br from-white via-white to-amber-50/50 border-amber-100/70",
-    iconBg: "bg-gradient-to-br from-[#F59E0B] to-[#D97706]",
-    stroke: "#F59E0B",
-    fillGrad: "rgba(245, 158, 11, 0.18)",
+    card: "bg-gradient-to-br from-surface via-surface to-status-yellow-light/50 border-status-yellow-border/70",
+    iconBg: "bg-gradient-to-br from-status-yellow to-status-yellow-fg",
+    stroke: "var(--color-status-yellow)",
     endDot: { x: 100, y: 5 },
   },
 };
@@ -89,18 +84,18 @@ function StatCard({ icon: Icon, value, label, delta, tone, sparklinePoints }: St
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white shadow-xs ${theme.iconBg}`}
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-text-inverted shadow-xs ${theme.iconBg}`}
           >
             <Icon className="h-5.5 w-5.5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="text-2xl font-bold leading-tight tracking-tight text-slate-900">
+            <p className="text-2xl font-bold leading-tight tracking-tight text-text-primary">
               {value}
             </p>
-            <p className="mt-0.5 truncate text-xs font-semibold text-slate-500">{label}</p>
+            <p className="mt-0.5 truncate text-xs font-semibold text-text-muted">{label}</p>
           </div>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-slate-100 bg-white px-2.5 py-0.5 text-xs font-bold text-emerald-600 shadow-xs">
+        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border-light bg-surface px-2.5 py-0.5 text-xs font-bold text-status-green-fg shadow-xs">
           <ArrowUp className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
           {delta}
         </span>
@@ -168,10 +163,10 @@ function MiniCalendar() {
   });
 
   return (
-    <section className="flex h-full flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
-      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+    <section className="flex h-full flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs">
+      <div className="flex items-center gap-2 border-b border-border-light pb-3">
         <Calendar className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
-        <h2 className="text-base font-bold text-slate-900">Mon calendrier</h2>
+        <h2 className="text-base font-bold text-text-primary">Mon calendrier</h2>
       </div>
 
       <div className="mt-3 flex items-center justify-between px-1">
@@ -179,16 +174,16 @@ function MiniCalendar() {
           type="button"
           onClick={() => setMonthOffset((offset) => offset - 1)}
           aria-label="Mois précédent"
-          className="rounded-full p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          className="rounded-full p-1 text-text-muted transition-colors hover:bg-surface-secondary hover:text-text-primary"
         >
           <ChevronLeft className="h-4 w-4" aria-hidden="true" />
         </button>
-        <span className="text-xs font-bold text-slate-900">{monthLabel}</span>
+        <span className="text-xs font-bold text-text-primary">{monthLabel}</span>
         <button
           type="button"
           onClick={() => setMonthOffset((offset) => offset + 1)}
           aria-label="Mois suivant"
-          className="rounded-full p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          className="rounded-full p-1 text-text-muted transition-colors hover:bg-surface-secondary hover:text-text-primary"
         >
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -196,7 +191,7 @@ function MiniCalendar() {
 
       <div className="mt-3 grid grid-cols-7 gap-1 text-center" role="grid" aria-label={monthLabel}>
         {WEEKDAYS.map((weekday) => (
-          <span key={weekday} className="text-xs font-bold text-slate-700">
+          <span key={weekday} className="text-xs font-bold text-text-secondary">
             {weekday}
           </span>
         ))}
@@ -205,10 +200,10 @@ function MiniCalendar() {
             key={`${index}-${cell.day}`}
             className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium ${
               cell.isSelected
-                ? "bg-primary-cobalt font-bold text-white shadow-xs"
+                ? "bg-primary-cobalt font-bold text-text-inverted shadow-xs"
                 : cell.muted
-                  ? "text-slate-300"
-                  : "text-slate-800 hover:bg-slate-100 cursor-pointer"
+                  ? "text-text-muted/50"
+                  : "text-text-primary hover:bg-surface-secondary cursor-pointer"
             }`}
             aria-current={cell.isSelected ? "date" : undefined}
           >
@@ -242,7 +237,7 @@ export function DashboardPage() {
 
   if (subjectsQuery.isPending) {
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs">
+      <section className="rounded-2xl border border-border bg-surface p-8 text-sm text-text-secondary shadow-xs">
         Chargement du tableau de bord…
       </section>
     );
@@ -263,7 +258,7 @@ export function DashboardPage() {
         <button
           type="button"
           onClick={() => subjectsQuery.refetch()}
-          className="mt-4 h-9 rounded-md border border-status-red-border bg-white px-4 text-sm font-medium text-status-red transition-colors hover:bg-status-red-light"
+          className="mt-4 h-9 rounded-md border border-status-red-border bg-surface px-4 text-sm font-medium text-status-red transition-colors hover:bg-status-red-light"
         >
           Réessayer
         </button>
@@ -278,7 +273,7 @@ export function DashboardPage() {
       time: "09:00 – 11:00",
       subject: "Maintenance Micro-systèmes",
       module: "Sécurité des Systèmes",
-      moduleBadge: "bg-[#E8F1FC] text-[#0066FF] border border-[#BFDBFE]",
+      moduleBadge: "bg-primary-cobalt-light text-primary-cobalt border border-primary-cobalt-border",
       room: "Salle 101",
       mode: "presentiel",
       status: "ready",
@@ -289,7 +284,7 @@ export function DashboardPage() {
       time: "14:00 – 16:00",
       subject: "Réseaux Informatiques",
       module: "Configuration Réseau",
-      moduleBadge: "bg-[#E8F8F0] text-[#059669] border border-[#A7F3D0]",
+      moduleBadge: "bg-status-green-light text-status-green-fg border border-status-green-border",
       room: "En ligne",
       mode: "online",
       status: "scheduled",
@@ -300,7 +295,7 @@ export function DashboardPage() {
       time: "09:00 – 11:00",
       subject: "Développement Web",
       module: "APIs & Backend",
-      moduleBadge: "bg-[#F3EFFC] text-[#7C3AED] border border-[#DDD6FE]",
+      moduleBadge: "bg-synthesis-purple-light text-synthesis-purple-dark border border-synthesis-purple-border",
       room: "Salle 203",
       mode: "presentiel",
       status: "scheduled",
@@ -312,26 +307,26 @@ export function DashboardPage() {
       label: "Créer un cours",
       to: "/formateur/subjects/new",
       icon: BookOpen,
-      iconBg: "bg-blue-50 text-primary-cobalt group-hover:bg-primary-cobalt group-hover:text-white",
+      iconBg: "bg-primary-cobalt-light text-primary-cobalt group-hover:bg-primary-cobalt group-hover:text-text-inverted",
     },
     {
       label: "Créer un TP",
       to: "/formateur/curriculum",
       icon: Code,
       iconBg:
-        "bg-purple-50 text-synthesis-purple group-hover:bg-synthesis-purple group-hover:text-white",
+        "bg-synthesis-purple-light text-synthesis-purple group-hover:bg-synthesis-purple group-hover:text-text-inverted",
     },
     {
       label: "Créer une évaluation",
       to: "/formateur/curriculum",
       icon: ClipboardCheck,
-      iconBg: "bg-emerald-50 text-status-green group-hover:bg-status-green group-hover:text-white",
+      iconBg: "bg-status-green-light text-status-green-fg group-hover:bg-status-green group-hover:text-text-inverted",
     },
     {
       label: "Planifier une séance",
       to: "/formateur/sessions",
       icon: CalendarDays,
-      iconBg: "bg-amber-50 text-status-yellow group-hover:bg-status-yellow group-hover:text-white",
+      iconBg: "bg-status-yellow-light text-status-yellow-fg group-hover:bg-status-yellow group-hover:text-text-inverted",
     },
   ];
 
@@ -341,28 +336,28 @@ export function DashboardPage() {
       time: "Aujourd'hui 10:30",
       title: "Nouveau cours ajouté : Sécurité Informatique",
       icon: BookOpen,
-      iconBg: "bg-primary-cobalt text-white",
+      iconBg: "bg-primary-cobalt text-text-inverted",
     },
     {
       id: "act-2",
       time: "Hier 16:45",
       title: "Évaluation publiée : Réseaux (QCM)",
       icon: CheckCircle2,
-      iconBg: "bg-status-green text-white",
+      iconBg: "bg-status-green text-text-inverted",
     },
     {
       id: "act-3",
       time: "Hier 14:20",
       title: "12 apprenants ont terminé le module Python",
       icon: Users,
-      iconBg: "bg-synthesis-purple-dark text-white",
+      iconBg: "bg-synthesis-purple-dark text-text-inverted",
     },
     {
       id: "act-4",
       time: "14 Nov. 2026",
       title: "Programme « IA & Data » mis à jour",
       icon: RefreshCw,
-      iconBg: "bg-primary-cobalt text-white",
+      iconBg: "bg-primary-cobalt text-text-inverted",
     },
   ];
 
@@ -377,17 +372,17 @@ export function DashboardPage() {
           className="absolute inset-0 h-full w-full object-cover object-left"
         />
         <div
-          className="absolute inset-y-0 right-0 w-24 bg-gradient-to-r from-transparent to-primary-cobalt md:w-32"
+          className="absolute inset-y-0 right-0 w-24 bg-gradient-to-r from-primary-cobalt/0 to-primary-cobalt md:w-32"
           aria-hidden="true"
         />
 
         {/* Foreground content: offset left so the 3D cap and books on the left stay clearly framed */}
         <div className="relative flex h-full items-center justify-between px-6 md:px-10 pl-64 sm:pl-72 md:pl-96 lg:pl-112">
           <div className="min-w-0">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white drop-shadow-xs">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-text-inverted drop-shadow-xs">
               Bonjour {user?.displayName ?? "Yahya Salhi"} !
             </h1>
-            <p className="mt-1 text-xs sm:text-sm md:text-base italic text-blue-100 font-normal">
+            <p className="mt-1 text-xs sm:text-sm md:text-base italic text-text-inverted font-normal">
               Enseigner aujourd'hui, former durablement demain
             </p>
             {/* Cyan flourish underline from the mockup */}
@@ -408,12 +403,12 @@ export function DashboardPage() {
 
           {/* Formateur badge & location caption in the upper-right corner */}
           <div className="hidden sm:flex flex-col items-end gap-1.5 self-start pt-5">
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#0B1E3B]/90 border border-blue-400/30 px-4 py-1.5 text-xs font-bold text-white shadow-sm backdrop-blur-xs">
+            <span className="inline-flex items-center gap-2 rounded-full border border-border-void bg-void-indigo/90 px-4 py-1.5 text-xs font-bold text-text-inverted shadow-sm backdrop-blur-xs">
               <GraduationCap className="h-4 w-4" aria-hidden="true" />
               Formateur
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-100 drop-shadow-xs">
-              <MapPin className="h-3.5 w-3.5 text-blue-300" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-text-inverted drop-shadow-xs">
+              <MapPin className="h-3.5 w-3.5 text-text-inverted" aria-hidden="true" />
               CMFPG – Tunisie
             </span>
           </div>
@@ -461,10 +456,10 @@ export function DashboardPage() {
         <div className="space-y-5 xl:col-span-9 xl:col-start-1 xl:row-start-1">
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-9">
             {/* Mes prochaines séances (6 cols) */}
-            <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-6">
+            <section className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs xl:col-span-6">
               <div>
-                <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                  <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                <div className="flex items-center justify-between gap-3 border-b border-border-light pb-3">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-text-primary">
                     <CalendarDays className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
                     Mes prochaines séances
                   </h2>
@@ -479,7 +474,7 @@ export function DashboardPage() {
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-slate-100 bg-[#F0F5FA] text-slate-700 font-bold">
+                      <tr className="border-b border-border-light bg-surface-secondary text-text-secondary font-bold">
                         <th className="py-2.5 px-3.5 font-bold">Date &amp; Heure</th>
                         <th className="py-2.5 px-3.5 font-bold">Formation</th>
                         <th className="py-2.5 px-3.5 font-bold">Module</th>
@@ -487,20 +482,20 @@ export function DashboardPage() {
                         <th className="py-2.5 px-3.5 text-right font-bold">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-border-light">
                       {upcomingSessions.map((session) => (
-                        <tr key={session.id} className="transition-colors hover:bg-slate-50/70">
+                    <tr key={session.id} className="transition-colors hover:bg-surface-secondary/70">
                           <td className="py-3 px-3.5">
                             <div className="flex items-center gap-2.5">
                               {/* Timeline dot */}
                               <span className="h-2 w-2 shrink-0 rounded-full bg-primary-cobalt" />
                               <div>
-                                <p className="font-bold text-slate-900">{session.date}</p>
-                                <p className="text-[11px] text-slate-500">{session.time}</p>
+                                <p className="font-bold text-text-primary">{session.date}</p>
+                                <p className="text-[11px] text-text-muted">{session.time}</p>
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 px-3.5 font-semibold text-slate-800">
+                          <td className="py-3 px-3.5 font-semibold text-text-primary">
                             {session.subject}
                           </td>
                           <td className="py-3 px-3.5">
@@ -510,7 +505,7 @@ export function DashboardPage() {
                               {session.module}
                             </span>
                           </td>
-                          <td className="py-3 px-3.5 text-slate-700">
+                          <td className="py-3 px-3.5 text-text-secondary">
                             <span className="flex items-center gap-1.5 font-medium">
                               {session.mode === "online" ? (
                                 <Laptop className="h-3.5 w-3.5 text-primary-cobalt" />
@@ -524,15 +519,15 @@ export function DashboardPage() {
                             {session.status === "ready" ? (
                               <Link
                                 to="/formateur/sessions"
-                                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-cobalt px-3.5 text-xs font-bold text-white transition-colors hover:bg-primary-cobalt-hover shadow-xs"
+                                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-cobalt px-3.5 text-xs font-bold text-primary-cobalt-fg transition-colors hover:bg-primary-cobalt-hover shadow-xs"
                               >
-                                <Play className="h-3 w-3 fill-white" />
+                                <Play className="h-3 w-3 fill-primary-cobalt-fg" />
                                 Démarrer
                               </Link>
                             ) : (
                               <Link
                                 to="/formateur/sessions"
-                                className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-bold text-primary-cobalt transition-colors hover:bg-blue-50"
+                                className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-surface px-3.5 text-xs font-bold text-primary-cobalt transition-colors hover:bg-primary-cobalt-light"
                               >
                                 <span className="text-[10px]">▷</span>
                                 Détails
@@ -548,10 +543,10 @@ export function DashboardPage() {
             </section>
 
             {/* Actions Rapides (3 cols) — 2x2 grid identical to the mockup */}
-            <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-3">
-              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                <Zap className="h-5 w-5 fill-amber-500 text-amber-500" aria-hidden="true" />
-                <h2 className="text-base font-bold text-slate-900">Actions rapides</h2>
+            <section className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs xl:col-span-3">
+              <div className="flex items-center gap-2 border-b border-border-light pb-3">
+                <Zap className="h-5 w-5 fill-status-yellow text-status-yellow" aria-hidden="true" />
+                <h2 className="text-base font-bold text-text-primary">Actions rapides</h2>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
                 {quickActions.map((action) => {
@@ -560,14 +555,14 @@ export function DashboardPage() {
                     <Link
                       key={action.label}
                       to={action.to}
-                      className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-slate-100 bg-white p-3.5 text-center transition-all hover:border-primary-cobalt hover:shadow-xs group cursor-pointer"
+                      className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-border-light bg-surface p-3.5 text-center transition-all hover:border-primary-cobalt hover:shadow-xs group cursor-pointer"
                     >
                       <span
                         className={`flex h-11 w-11 items-center justify-center rounded-full transition-all ${action.iconBg}`}
                       >
                         <Icon className="h-5 w-5" aria-hidden="true" />
                       </span>
-                      <span className="text-xs font-bold text-slate-800 transition-colors group-hover:text-primary-cobalt">
+                  <span className="text-xs font-bold text-text-primary transition-colors group-hover:text-primary-cobalt">
                         {action.label}
                       </span>
                     </Link>
@@ -593,9 +588,9 @@ export function DashboardPage() {
         {/* Bottom row: Recent Activity (7) | Mes Formations Donut (5) */}
         <div className="grid grid-cols-1 gap-5 xl:col-span-9 xl:col-start-1 xl:row-start-2 xl:grid-cols-12">
           {/* Activité récente (7 cols) — vertical timeline with blue line & colored icons */}
-          <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-7">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+            <section className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs xl:col-span-7">
+              <div className="flex items-center justify-between gap-3 border-b border-border-light pb-3">
+                <h2 className="flex items-center gap-2 text-base font-bold text-text-primary">
                 <Activity className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
                 Activité récente
               </h2>
@@ -617,7 +612,7 @@ export function DashboardPage() {
                       <span className="h-2 w-2 rounded-full bg-primary-cobalt shrink-0" />
                     </div>
                     {/* Timestamp */}
-                    <span className="w-28 shrink-0 text-xs font-bold text-slate-800">{act.time}</span>
+                    <span className="w-28 shrink-0 text-xs font-bold text-text-primary">{act.time}</span>
                     {/* Icon circle */}
                     <span
                       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full shadow-xs ${act.iconBg}`}
@@ -625,7 +620,7 @@ export function DashboardPage() {
                       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                     {/* Event text */}
-                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800">
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-text-primary">
                       {act.title}
                     </span>
                   </div>
@@ -635,10 +630,10 @@ export function DashboardPage() {
           </section>
 
           {/* Mes Formations — multi-segment Donut (5 cols), as in the mockup */}
-          <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-5">
-            <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+          <section className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs xl:col-span-5">
+            <div className="flex items-center gap-2 border-b border-border-light pb-3">
               <CalendarDays className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
-              <h2 className="text-base font-bold text-slate-900">Mes formations</h2>
+              <h2 className="text-base font-bold text-text-primary">Mes formations</h2>
             </div>
 
             <div className="my-3 flex items-center justify-center gap-6">
@@ -651,7 +646,7 @@ export function DashboardPage() {
                     r="40"
                     fill="none"
                     strokeWidth="10"
-                    className="stroke-slate-100"
+                    className="stroke-border-light"
                   />
                   {/* 78% Cobalt segment */}
                   <circle
@@ -660,7 +655,7 @@ export function DashboardPage() {
                     r="40"
                     fill="none"
                     strokeWidth="10"
-                    stroke="#0066FF"
+                    stroke="var(--color-primary-cobalt)"
                     strokeDasharray="193.4 251.2"
                     strokeDashoffset="0"
                   />
@@ -671,7 +666,7 @@ export function DashboardPage() {
                     r="40"
                     fill="none"
                     strokeWidth="10"
-                    stroke="#7C3AED"
+                    stroke="var(--color-synthesis-purple)"
                     strokeDasharray="32.7 251.2"
                     strokeDashoffset="-195.9"
                   />
@@ -682,14 +677,14 @@ export function DashboardPage() {
                     r="40"
                     fill="none"
                     strokeWidth="10"
-                    stroke="#F59E0B"
+                    stroke="var(--color-status-yellow)"
                     strokeDasharray="17.6 251.2"
                     strokeDashoffset="-231.1"
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
-                  <span className="text-2xl font-bold tracking-tight text-slate-900">78%</span>
-                  <span className="text-[10px] font-semibold text-slate-600 leading-tight">
+                <span className="text-2xl font-bold tracking-tight text-text-primary">78%</span>
+                <span className="text-[10px] font-semibold text-text-secondary leading-tight">
                     Progression moyenne
                   </span>
                 </div>
@@ -698,19 +693,19 @@ export function DashboardPage() {
               {/* Legend with matching colors and percentages */}
               <div className="w-36 space-y-2.5 text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#0066FF]" />
-                  <span className="font-semibold text-slate-700">Terminées</span>
-                  <span className="ml-auto font-bold text-slate-900">78%</span>
+                  <span className="h-2.5 w-2.5 rounded-full bg-primary-cobalt" />
+                  <span className="font-semibold text-text-secondary">Terminées</span>
+                  <span className="ml-auto font-bold text-text-primary">78%</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#7C3AED]" />
-                  <span className="font-semibold text-slate-700">En cours</span>
-                  <span className="ml-auto font-bold text-slate-900">14%</span>
+                  <span className="h-2.5 w-2.5 rounded-full bg-synthesis-purple" />
+                  <span className="font-semibold text-text-secondary">En cours</span>
+                  <span className="ml-auto font-bold text-text-primary">14%</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" />
-                  <span className="font-semibold text-slate-700">À venir</span>
-                  <span className="ml-auto font-bold text-slate-900">8%</span>
+                  <span className="h-2.5 w-2.5 rounded-full bg-status-yellow" />
+                  <span className="font-semibold text-text-secondary">À venir</span>
+                  <span className="ml-auto font-bold text-text-primary">8%</span>
                 </div>
               </div>
             </div>
