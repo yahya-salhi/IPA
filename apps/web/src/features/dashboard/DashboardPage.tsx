@@ -371,14 +371,18 @@ export function DashboardPage() {
       {/* Hero Welcome Banner — illustrated with 3D cap/books & building background from mockup */}
       <section className="relative h-48 md:h-52 w-full overflow-hidden rounded-2xl bg-primary-cobalt shadow-sm">
         <img
-          src="/images/hero-banner-clean-bg.png"
+          src="/images/hero-banner-composed.png"
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 h-full w-full object-cover object-left md:object-center"
+          className="absolute inset-0 h-full w-full object-cover object-left"
+        />
+        <div
+          className="absolute inset-y-0 right-0 w-24 bg-gradient-to-r from-transparent to-primary-cobalt md:w-32"
+          aria-hidden="true"
         />
 
         {/* Foreground content: offset left so the 3D cap and books on the left stay clearly framed */}
-        <div className="relative flex h-full items-center justify-between px-6 md:px-10 pl-48 sm:pl-56 md:pl-64 lg:pl-72">
+        <div className="relative flex h-full items-center justify-between px-6 md:px-10 pl-64 sm:pl-72 md:pl-96 lg:pl-112">
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white drop-shadow-xs">
               Bonjour {user?.displayName ?? "Yahya Salhi"} !
@@ -452,264 +456,267 @@ export function DashboardPage() {
         />
       </div>
 
-      {/* Middle Grid: Upcoming Sessions (6) | Quick Actions (3) | Calendar (3) */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Mes prochaines séances (6 cols) */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:col-span-6">
-          <div>
+      {/* Main workspace: teaching tools with a calendar and excellence rail */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <div className="space-y-5 xl:col-span-9 xl:col-start-1 xl:row-start-1">
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-9">
+            {/* Mes prochaines séances (6 cols) */}
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-6">
+              <div>
+                <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                    <CalendarDays className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
+                    Mes prochaines séances
+                  </h2>
+                  <Link
+                    to="/formateur/sessions"
+                    className="text-xs font-semibold text-primary-cobalt hover:underline"
+                  >
+                    Voir mon calendrier →
+                  </Link>
+                </div>
+
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 bg-[#F0F5FA] text-slate-700 font-bold">
+                        <th className="py-2.5 px-3.5 font-bold">Date &amp; Heure</th>
+                        <th className="py-2.5 px-3.5 font-bold">Formation</th>
+                        <th className="py-2.5 px-3.5 font-bold">Module</th>
+                        <th className="py-2.5 px-3.5 font-bold">Salle / Mode</th>
+                        <th className="py-2.5 px-3.5 text-right font-bold">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {upcomingSessions.map((session) => (
+                        <tr key={session.id} className="transition-colors hover:bg-slate-50/70">
+                          <td className="py-3 px-3.5">
+                            <div className="flex items-center gap-2.5">
+                              {/* Timeline dot */}
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-primary-cobalt" />
+                              <div>
+                                <p className="font-bold text-slate-900">{session.date}</p>
+                                <p className="text-[11px] text-slate-500">{session.time}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3.5 font-semibold text-slate-800">
+                            {session.subject}
+                          </td>
+                          <td className="py-3 px-3.5">
+                            <span
+                              className={`inline-flex rounded-full px-3 py-0.5 text-[11px] font-semibold ${session.moduleBadge}`}
+                            >
+                              {session.module}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3.5 text-slate-700">
+                            <span className="flex items-center gap-1.5 font-medium">
+                              {session.mode === "online" ? (
+                                <Laptop className="h-3.5 w-3.5 text-primary-cobalt" />
+                              ) : (
+                                <MapPin className="h-3.5 w-3.5 text-primary-cobalt" />
+                              )}
+                              {session.room}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3.5 text-right">
+                            {session.status === "ready" ? (
+                              <Link
+                                to="/formateur/sessions"
+                                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-cobalt px-3.5 text-xs font-bold text-white transition-colors hover:bg-primary-cobalt-hover shadow-xs"
+                              >
+                                <Play className="h-3 w-3 fill-white" />
+                                Démarrer
+                              </Link>
+                            ) : (
+                              <Link
+                                to="/formateur/sessions"
+                                className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-bold text-primary-cobalt transition-colors hover:bg-blue-50"
+                              >
+                                <span className="text-[10px]">▷</span>
+                                Détails
+                              </Link>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            {/* Actions Rapides (3 cols) — 2x2 grid identical to the mockup */}
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-3">
+              <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                <Zap className="h-5 w-5 fill-amber-500 text-amber-500" aria-hidden="true" />
+                <h2 className="text-base font-bold text-slate-900">Actions rapides</h2>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                {quickActions.map((action) => {
+                  const Icon = action.icon;
+                  return (
+                    <Link
+                      key={action.label}
+                      to={action.to}
+                      className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-slate-100 bg-white p-3.5 text-center transition-all hover:border-primary-cobalt hover:shadow-xs group cursor-pointer"
+                    >
+                      <span
+                        className={`flex h-11 w-11 items-center justify-center rounded-full transition-all ${action.iconBg}`}
+                      >
+                        <Icon className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <span className="text-xs font-bold text-slate-800 transition-colors group-hover:text-primary-cobalt">
+                        {action.label}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+
+          </div>
+        </div>
+
+        <aside className="flex flex-col gap-4 xl:col-span-3 xl:col-start-10 xl:row-span-2 xl:row-start-1">
+          <MiniCalendar />
+          <div className="relative aspect-[2/1] w-full overflow-hidden rounded-xl">
+            <img
+              src="/images/card-excellence-pedagogique.png"
+              alt="Excellence pédagogique — Ensemble pour une formation de qualité"
+              className="h-full w-full object-contain"
+            />
+          </div>
+        </aside>
+
+        {/* Bottom row: Recent Activity (7) | Mes Formations Donut (5) */}
+        <div className="grid grid-cols-1 gap-5 xl:col-span-9 xl:col-start-1 xl:row-start-2 xl:grid-cols-12">
+          {/* Activité récente (7 cols) — vertical timeline with blue line & colored icons */}
+          <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-7">
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <CalendarDays className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
-                Mes prochaines séances
+                <Activity className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
+                Activité récente
               </h2>
-              <Link
-                to="/formateur/sessions"
+              <button
+                type="button"
                 className="text-xs font-semibold text-primary-cobalt hover:underline"
               >
-                Voir mon calendrier →
-              </Link>
+                Voir tout →
+              </button>
             </div>
 
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-[#F0F5FA] text-slate-700 font-bold">
-                    <th className="py-2.5 px-3.5 font-bold">Date &amp; Heure</th>
-                    <th className="py-2.5 px-3.5 font-bold">Formation</th>
-                    <th className="py-2.5 px-3.5 font-bold">Module</th>
-                    <th className="py-2.5 px-3.5 font-bold">Salle / Mode</th>
-                    <th className="py-2.5 px-3.5 text-right font-bold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {upcomingSessions.map((session) => (
-                    <tr key={session.id} className="transition-colors hover:bg-slate-50/70">
-                      <td className="py-3 px-3.5">
-                        <div className="flex items-center gap-2.5">
-                          {/* Timeline dot */}
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-primary-cobalt" />
-                          <div>
-                            <p className="font-bold text-slate-900">{session.date}</p>
-                            <p className="text-[11px] text-slate-500">{session.time}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3.5 font-semibold text-slate-800">
-                        {session.subject}
-                      </td>
-                      <td className="py-3 px-3.5">
-                        <span
-                          className={`inline-flex rounded-full px-3 py-0.5 text-[11px] font-semibold ${session.moduleBadge}`}
-                        >
-                          {session.module}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3.5 text-slate-700">
-                        <span className="flex items-center gap-1.5 font-medium">
-                          {session.mode === "online" ? (
-                            <Laptop className="h-3.5 w-3.5 text-primary-cobalt" />
-                          ) : (
-                            <MapPin className="h-3.5 w-3.5 text-primary-cobalt" />
-                          )}
-                          {session.room}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3.5 text-right">
-                        {session.status === "ready" ? (
-                          <Link
-                            to="/formateur/sessions"
-                            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary-cobalt px-3.5 text-xs font-bold text-white transition-colors hover:bg-primary-cobalt-hover shadow-xs"
-                          >
-                            <Play className="h-3 w-3 fill-white" />
-                            Démarrer
-                          </Link>
-                        ) : (
-                          <Link
-                            to="/formateur/sessions"
-                            className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-bold text-primary-cobalt transition-colors hover:bg-blue-50"
-                          >
-                            <span className="text-[10px]">▷</span>
-                            Détails
-                          </Link>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        {/* Actions Rapides (3 cols) — 2x2 grid identical to the mockup */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:col-span-3">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <Zap className="h-5 w-5 fill-amber-500 text-amber-500" aria-hidden="true" />
-            <h2 className="text-base font-bold text-slate-900">Actions rapides</h2>
-          </div>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            {quickActions.map((action) => {
-              const Icon = action.icon;
-              return (
-                <Link
-                  key={action.label}
-                  to={action.to}
-                  className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-slate-100 bg-white p-3.5 text-center transition-all hover:border-primary-cobalt hover:shadow-xs group cursor-pointer"
-                >
-                  <span
-                    className={`flex h-11 w-11 items-center justify-center rounded-full transition-all ${action.iconBg}`}
-                  >
-                    <Icon className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  <span className="text-xs font-bold text-slate-800 transition-colors group-hover:text-primary-cobalt">
-                    {action.label}
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Mon Calendrier (3 cols) */}
-        <div className="lg:col-span-3">
-          <MiniCalendar />
-        </div>
-      </div>
-
-      {/* Bottom Grid: Recent Activity (5) | Mes Formations Donut (4) | Excellence Trophy (3) */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Activité récente (5 cols) — vertical timeline with blue line & colored icons */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:col-span-5">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <Activity className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
-              Activité récente
-            </h2>
-            <button
-              type="button"
-              className="text-xs font-semibold text-primary-cobalt hover:underline"
-            >
-              Voir tout →
-            </button>
-          </div>
-
-          <div className="mt-4 space-y-3.5">
-            {recentActivities.map((act) => {
-              const Icon = act.icon;
-              return (
-                <div key={act.id} className="flex items-center gap-3">
-                  {/* Timeline dot */}
-                  <div className="flex flex-col items-center">
-                    <span className="h-2 w-2 rounded-full bg-primary-cobalt shrink-0" />
+            <div className="mt-4 space-y-3.5">
+              {recentActivities.map((act) => {
+                const Icon = act.icon;
+                return (
+                  <div key={act.id} className="flex items-center gap-3">
+                    {/* Timeline dot */}
+                    <div className="flex flex-col items-center">
+                      <span className="h-2 w-2 rounded-full bg-primary-cobalt shrink-0" />
+                    </div>
+                    {/* Timestamp */}
+                    <span className="w-28 shrink-0 text-xs font-bold text-slate-800">{act.time}</span>
+                    {/* Icon circle */}
+                    <span
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full shadow-xs ${act.iconBg}`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    {/* Event text */}
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800">
+                      {act.title}
+                    </span>
                   </div>
-                  {/* Timestamp */}
-                  <span className="w-28 shrink-0 text-xs font-bold text-slate-800">{act.time}</span>
-                  {/* Icon circle */}
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full shadow-xs ${act.iconBg}`}
-                  >
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
-                  {/* Event text */}
-                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800">
-                    {act.title}
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Mes Formations — multi-segment Donut (5 cols), as in the mockup */}
+          <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs xl:col-span-5">
+            <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+              <CalendarDays className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
+              <h2 className="text-base font-bold text-slate-900">Mes formations</h2>
+            </div>
+
+            <div className="my-3 flex items-center justify-center gap-6">
+              {/* SVG Donut — 78% cobalt / 14% purple / 8% amber */}
+              <div className="relative h-32 w-32 shrink-0">
+                <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    strokeWidth="10"
+                    className="stroke-slate-100"
+                  />
+                  {/* 78% Cobalt segment */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    strokeWidth="10"
+                    stroke="#0066FF"
+                    strokeDasharray="193.4 251.2"
+                    strokeDashoffset="0"
+                  />
+                  {/* 14% Purple segment */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    strokeWidth="10"
+                    stroke="#7C3AED"
+                    strokeDasharray="32.7 251.2"
+                    strokeDashoffset="-195.9"
+                  />
+                  {/* 8% Amber segment */}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    strokeWidth="10"
+                    stroke="#F59E0B"
+                    strokeDasharray="17.6 251.2"
+                    strokeDashoffset="-231.1"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
+                  <span className="text-2xl font-bold tracking-tight text-slate-900">78%</span>
+                  <span className="text-[10px] font-semibold text-slate-600 leading-tight">
+                    Progression moyenne
                   </span>
                 </div>
-              );
-            })}
-          </div>
-        </section>
+              </div>
 
-        {/* Mes Formations — multi-segment Donut (4 cols), as in the mockup */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs lg:col-span-4">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <CalendarDays className="h-5 w-5 text-primary-cobalt" aria-hidden="true" />
-            <h2 className="text-base font-bold text-slate-900">Mes formations</h2>
-          </div>
-
-          <div className="my-3 flex items-center justify-center gap-6">
-            {/* SVG Donut — 78% cobalt / 14% purple / 8% amber */}
-            <div className="relative h-32 w-32 shrink-0">
-              <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  strokeWidth="10"
-                  className="stroke-slate-100"
-                />
-                {/* 78% Cobalt segment */}
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  strokeWidth="10"
-                  stroke="#0066FF"
-                  strokeDasharray="193.4 251.2"
-                  strokeDashoffset="0"
-                />
-                {/* 14% Purple segment */}
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  strokeWidth="10"
-                  stroke="#7C3AED"
-                  strokeDasharray="32.7 251.2"
-                  strokeDashoffset="-195.9"
-                />
-                {/* 8% Amber segment */}
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  strokeWidth="10"
-                  stroke="#F59E0B"
-                  strokeDasharray="17.6 251.2"
-                  strokeDashoffset="-231.1"
-                />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center">
-                <span className="text-2xl font-bold tracking-tight text-slate-900">78%</span>
-                <span className="text-[10px] font-semibold text-slate-600 leading-tight">
-                  Progression moyenne
-                </span>
+              {/* Legend with matching colors and percentages */}
+              <div className="w-36 space-y-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#0066FF]" />
+                  <span className="font-semibold text-slate-700">Terminées</span>
+                  <span className="ml-auto font-bold text-slate-900">78%</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#7C3AED]" />
+                  <span className="font-semibold text-slate-700">En cours</span>
+                  <span className="ml-auto font-bold text-slate-900">14%</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" />
+                  <span className="font-semibold text-slate-700">À venir</span>
+                  <span className="ml-auto font-bold text-slate-900">8%</span>
+                </div>
               </div>
             </div>
+          </section>
 
-            {/* Legend with matching colors and percentages */}
-            <div className="w-36 space-y-2.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#0066FF]" />
-                <span className="font-semibold text-slate-700">Terminées</span>
-                <span className="ml-auto font-bold text-slate-900">78%</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#7C3AED]" />
-                <span className="font-semibold text-slate-700">En cours</span>
-                <span className="ml-auto font-bold text-slate-900">14%</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" />
-                <span className="font-semibold text-slate-700">À venir</span>
-                <span className="ml-auto font-bold text-slate-900">8%</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Excellence Pédagogique (3 cols) — horizontal trophy card from mockup */}
-        <section className="relative flex h-full min-h-[160px] items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br from-[#0c2461] via-[#081b4b] to-[#040e2b] p-5 shadow-xs text-white lg:col-span-3">
-          <img
-            src="/images/card-excellence-pedagogique.png"
-            alt="Excellence pédagogique — Ensemble pour une formation de qualité"
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        </section>
+        </div>
       </div>
     </div>
   );
