@@ -85,10 +85,10 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 ### FormateurLayout — app shell
 
 - **File:** `apps/web/src/layout/FormateurLayout.tsx` (updated 2026-11-17 to mockup styling, `Tableau de bord du formateur IA.png`)
-- **Role:** fixed void-indigo sidebar (250px) + sleek sticky topbar + fluid main area capped at 1600px; identity block from session claims; logout button.
-- **Sidebar:** `fixed inset-y-0 left-0 z-20 flex w-70 flex-col border-r border-border-void bg-void-indigo` — 280px (mockup ratio ≈ 16% of canvas, widened one step at the project lead's request so labels breathe).
-  - Brand block: centered stack — `logo-icon-dark.jpg` (`h-16 w-16 rounded-lg`), **"Pedagogical AI Copilot"** stacked wordmark (`text-lg font-bold`), baseline « Former · Accompagner · Évaluer » (`text-[11px] text-text-inverted-muted`). (Note: `logo-copilot-dark.png` is a mockup screenshot crop — do not use it as an asset.)
-  - Nav items: `rounded-lg px-3 py-2.5 text-[13px] font-medium` tall rows (`h-5` icons, `h-4` chevrons) — active `bg-primary-cobalt font-semibold text-primary-cobalt-fg shadow-sm` with the 07 §1 cyan leading highlight as a small inner bar (`absolute left-1 h-4.5 w-0.5 rounded-full bg-tutor-cyan`), inactive `text-text-inverted/85 hover:bg-void-surface hover:text-text-inverted`; grouped items show a right-aligned `ChevronDown` (`hasSubmenu` in nav-items.ts) — submenus themselves arrive with tickets 08–10.
+- **Role:** fixed void-indigo sidebar (300px) + sleek sticky topbar + fluid main area capped at 1600px; identity block from session claims; logout button.
+- **Sidebar:** `fixed inset-y-0 left-0 z-20 flex w-75 flex-col border-r border-border-void bg-void-indigo` — 300px, with a slight size increase for clearer navigation.
+  - Brand block: centered stack — `logoipa-emblem.png` (`h-18 w-auto`), **"Pedagogical AI Assistant"** stacked wordmark (`text-xl font-bold`), baseline « Former · Accompagner · Évaluer » (`text-xs text-text-inverted-muted`).
+  - Nav items: `rounded-lg px-3.5 py-3 text-sm font-medium` rows (`h-5.5` icons, `h-4.5` chevrons) — active `bg-primary-cobalt font-semibold text-primary-cobalt-fg shadow-sm` with the 07 §1 cyan leading highlight as a small inner bar (`absolute left-1 h-5 w-0.5 rounded-full bg-tutor-cyan`), inactive `text-text-inverted/85 hover:bg-void-surface hover:text-text-inverted`; grouped items show a right-aligned `ChevronDown` (`hasSubmenu` in nav-items.ts) — submenus themselves arrive with tickets 08–10.
   - Labels (**spec4 / 07 §1 approved wording**): Tableau de bord → dashboard · Matières → subjects · Studio Curriculum → curriculum · Planificateur de Séances → sessions · Cohortes & Apprenants → cohort · Progression & Preuves → cohort/board · Exécutions IA → ai-runs; **Paramètres** renders from `NAV_BOTTOM` in the bottom section. Chevrons (`hasSubmenu`) remain on the grouped items for mockup fidelity — submenus arrive with tickets 08–10.
   - Support & Aide tile: `rounded-xl border border-border-void bg-void-surface p-3` with `Headphones` icon tile and trailing `ArrowRight`, pinned near the bottom.
   - Module Actif tile: `rounded-lg border border-border-void bg-void-surface p-2.5` with `Cpu` icon and quick link (kept — real data, not in mockup).
@@ -96,7 +96,7 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 - **Topbar:** `sticky top-0 z-10 flex h-16 items-center justify-between gap-4 border-b border-border bg-surface px-6 shadow-xs`
   - Global Search: `h-10 rounded-full border border-border/80 bg-surface-secondary` with `Search` icon and `Ctrl + K` kbd badge (mockup pill search).
   - Actions: notification bell with red count badge (`bg-status-red text-text-inverted`, « 3 »), a hairline divider, theme toggle (`Sun` in bordered circle — placeholder, inert until dark theme ships), and `FR` language pill (`rounded-full bg-surface-secondary` + `ChevronDown`). The former topbar location badge and user chip were removed — identity lives only in the sidebar.
-- **Main area:** `ml-62.5 flex min-h-screen flex-col` wrapping `mx-auto max-w-[1600px] p-6 md:p-8 min-w-0`
+- **Main area:** `ml-75 flex min-h-screen flex-col` wrapping `mx-auto max-w-[1600px] p-6 md:p-8 min-w-0`
 - **Nav source:** `nav-items.ts` — the approved 8 destinations (context/07 §1, derived from spec4 §5.1) with the spec's French labels: Tableau de bord, Matières, Studio Curriculum, Planificateur de Séances, Cohortes & Apprenants, Progression & Preuves, Exécutions IA; Paramètres exported separately as `NAV_BOTTOM`.
 
 ### LoginPage — split-screen sign-in with luminous curved frontier
