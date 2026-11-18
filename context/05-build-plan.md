@@ -73,6 +73,8 @@ Implementation order for the Intelligent Pedagogical Assistant (IPA), built arou
 
 ## Phase 2 — Curriculum Baseline & AI Infrastructure (tickets 04–07)
 
+**Sequencing decision (adopted 2026-11-18):** work **one ticket at a time in strict order 04 → 05 → 06 → 07**. The build plan's "06 parallel with 04–05" is a scheduling hint for multiple agents, not a single-agent instruction. Ticket 06 is mock-first behind the provider interface: no model name in code or config defaults (ticket 02 supplies it after the hardware gate). Ticket 04 parses synchronously within configured size/page/timeout bounds, flags scanned pages without OCR, and hard-blocks approval on any blocking issue. Enrichment follows spec4 §3.5 (two layers, independent lifecycle, compatibility pinning).
+
 ### 04 · Import & approve curriculum
 
 - **Goal:** the official documents become a reviewed, approved, versioned curriculum baseline.
@@ -101,7 +103,7 @@ Implementation order for the Intelligent Pedagogical Assistant (IPA), built arou
 - **Verification:** retrieval touches only approved curriculum versions in scope; no fabricated citations; instructor-only content absent from results.
 - **Detail:** `issues/07-grounded-retrieval-index.md`
 
-**🚦 Gate 2:** an approved curriculum version exists and a run retrieves only in-scope, approved chunks — the two Phase 2 lines (04–05 and 06–07) both complete before Phase 3 opens.
+**🚦 Gate 2:** spec4's Phase 2 exit — one real module imported, reviewed and approved with traceability — **plus** a mock-provider test proving a run retrieves only in-scope, approved chunks; both Phase 2 lines (04–05 and 06–07) complete before Phase 3 opens. No live model is required.
 
 ---
 
@@ -219,7 +221,7 @@ Implementation order for the Intelligent Pedagogical Assistant (IPA), built arou
 | Phase | Tickets | Focus | Gate |
 | --- | --- | --- | --- |
 | 1 | 01–03 | Scope & privacy sign-off; hardware gate; operable foundation | Formateur signs in and creates a subject on deployed services |
-| 2 | 04–07 | Curriculum baseline; amendments; AI run infrastructure; retrieval index | Approved baseline + in-scope retrieval only |
+| 2 | 04–07 | Curriculum baseline; amendments/enrichment; AI run infrastructure (mock-first); retrieval index | Approved baseline + in-scope retrieval only (mock-provider test) |
 | 3 | 08–12 | Plan approval; lesson/demo; TP; formative activities; publish/unlock | Approved artefacts → immutable release → unlock |
 | 4 | 13–15 | Cohorts & deliveries; evidence & grades; support board | Deterministic statuses with configurable rules |
 | 5 | 16–17 | Learner workspace; Socratic tutor | Full learner loop with zero unauthorized access |

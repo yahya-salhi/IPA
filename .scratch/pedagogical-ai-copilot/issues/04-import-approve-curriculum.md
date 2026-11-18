@@ -16,3 +16,6 @@
 - [ ] Deterministic validation reconciles module/sequence durations with approved totals and detects missing, duplicate or untraceable competency codes (instructor-defined codes are labelled as such).
 - [ ] The Formateur approves a curriculum version; an unapproved version cannot drive planning or publication.
 - [ ] Extraction issues and unresolved conflicts remain visible until resolved.
+- [ ] Extraction runs **synchronously** within configured file-size / page-count / timeout bounds; oversized or timed-out documents fail with a clear French message instead of hanging. No job queue in this ticket (ticket 06 will supply one if needed).
+- [ ] Image-only / scanned pages are flagged with file + page reference; **no OCR** in this ticket — a text-based original is required. Approval is blocked until the issue is resolved.
+- [ ] Approval is **hard-blocked** while any blocking issue is open (unreadable page, missing/contradictory source, untraceable competency code, unreconciled duration); non-blocking warnings stay visible and no override path exists.

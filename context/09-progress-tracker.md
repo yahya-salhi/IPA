@@ -11,8 +11,9 @@ Update this file after every completed feature. Any AI agent reading this should
 - **✅ Done:** ticket **03 — Local foundation** — all steps closed 2026-11-12 (workspaces scaffold · contracts · API foundation · HTTP layer · 24/24 tests · Round D Formateur shell `c5f24cd` · Docker infra + demo loop `042bfba` · **Gate 1 PASSED** — sign-in, subject creation, 401 rejections, backup → wipe → restore demonstrated on compose)
 - **⬜ Next:** ticket **05 — Amendments & version progression** (blocked by ticket 04) ∥ ticket **02 execution** (server access)
 - **⛔ Blocked:** — (nothing)
+- **📌 Phase 2 planning decisions (2026-11-18):** mock-first / config-only model name; strict ticket order 04 → 05 → 06 → 07; two-layer content model (spec4 §3.5) with independent enrichment lifecycle, compatibility pinning and provenance-preserving retrieval. Written into spec4 §3.5 / §10.5 / §18 + tickets 04 / 05 / 07 — **documentation only, no implementation yet**.
 
-*Last updated: 2026-11-17*
+*Last updated: 2026-11-18*
 
 ---
 
@@ -67,7 +68,8 @@ Evidence: scripted browser-identical flow through the nginx proxy on the deploye
 
 ## Phase 2 — Curriculum Baseline & AI Infrastructure (tickets 04–07)
 
-**Goal:** approved versioned curriculum baseline; async run infrastructure; authorized retrieval. *(06 runs parallel with 04–05.)*
+**Goal:** approved versioned curriculum baseline; async run infrastructure; authorized retrieval. *(06 runs parallel with 04–05 — revised 2026-11-18: one ticket at a time, strict 04 → 05 → 06 → 07, 06 mock-first.)*
+**Adopted 2026-11-18:** two-layer content model, independent enrichment lifecycle, version-compatibility pinning, provenance-preserving retrieval (spec4 §3.5 / §10.5 / D-11–D-14); ticket 04 parses synchronously with bounds, no OCR, hard-blocked approval.
 
 - 🔄 **04 · Import & approve curriculum**
   - [x] Curriculum Studio review surface transcribed from the approved mockup using token classes and registry patterns
@@ -206,6 +208,10 @@ Evidence: —
 - 2026-11-17 · At the project lead's request, the Formateur shell and dashboard were re-styled for full fidelity to the `Tableau de bord du formateur IA.png` mockup (after the login page received the same treatment on 11-16): sidebar brand header now uses the logo image + wordmark + baseline with cobalt-pill nav items; topbar became search-pill + bell count badge + theme toggle (inert placeholder) + FR pill (identity only in the sidebar); dashboard hero uses the approved `login-background.png` illustration with a contrast overlay and « CMFPG – Tunisie » caption; KPI cards, module chips, quick-action tiles, activity timeline and the formations donut adopt the mockup's multi-accent look — translated through existing tokens (`status-green/yellow`, `synthesis-purple`, `tutor-cyan`) with no raw hex. This deliberately relaxes §11 accent restraint on this screen; recorded in the registry's DashboardPage entry.
 - 2026-11-17 · Nav labels corrected back to the **spec4 / 07 §1 approved list** after a first pass had adopted the mockup's invented wording (Mes Programmes, Studio pédagogique, Gestion des apprenants…): `nav-items.ts` again carries Tableau de bord · Matières · Studio Curriculum · Planificateur de Séances · Cohortes & Apprenants · Progression & Preuves · Exécutions IA, with **Paramètres** rendered from `NAV_BOTTOM` in the sidebar's bottom section. The mockup's *visual* shell is kept (brand block, grouped-item chevrons, tall rows); only the naming follows the spec. Flagged: the DashboardPage file was reworked outside a session with raw-hex classes — pending token remediation (see registry).
 - 2026-11-18 · DashboardPage token remediation completed: raw hex, RGBA and raw Tailwind palette colors were replaced with existing utility tokens or token CSS variables while retaining the dashboard's mockup color mapping.
+- 2026-11-18 · Phase 2 planning, decision 1: the model name stays out of the repo entirely — `OLLAMA_MODEL` / `EMBEDDING_MODEL` are deployment config filled by ticket 02 after benchmarks, no defaults. Ticket 06 starts mock-first behind the provider interface so 02 no longer blocks development.
+- 2026-11-18 · Phase 2 planning, decisions 2–4: spec4's phase list is a coarse roadmap (tickets 04–07 remain the breakdown); Gate 2 = spec4 exit + mock-provider retrieval proof; single-agent order is strict 04 → 05 → 06 → 07 ("parallel" is a multi-agent hint); ticket 04 parses synchronously with size/page/timeout bounds, no OCR, hard-blocked approval with no override.
+- 2026-11-18 · Phase 2 planning, decisions 5–7 (spec4 D-11/D-12/D-13): two content layers — immutable Official Curriculum + Instructor Enrichment — with the invariant that enrichment never modifies, overwrites or silently alters official content; "Instructor Enrichment" names the layer and "Formateur amendment" its change record (`instructor_amendments` retained). Independent lifecycle `draft → in_review → approved | rejected`, Formateur-owned, no new role, with `enrichment_approved` / `enrichment_rejected` events. Usage requires both the pinned official version and the item itself approved; later-version reuse needs explicit `enrichment_compatibility_confirmed` (a compatibility field, not a fifth state); approval grants instructional use, not official status.
+- 2026-11-18 · Phase 2 planning, decision 8 (spec4 D-14): approved enrichment is indexed with mandatory provenance (`origin`, pinned version, compatibility, approval, learner scope, source/amendment references) preserved through chunking → retrieval → citations. Official-requirement claims ground only in official-origin chunks; instructor-only content stays out of learner scope; being indexed never grants official status.
 
 ---
 

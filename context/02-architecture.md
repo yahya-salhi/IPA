@@ -125,13 +125,15 @@ Implemented slice by slice: tables land with the workflow that needs them — no
 
 - **`source_documents`** — `id`, `subject_id`, `category` (official / instructor / technical), `title`, `original_filename`, `mime_type`, `storage_key`, `sha256`, `visibility`
 - **`source_document_versions`** — `id`, `document_id`, `version_number`, `extraction_status`, `extracted_at`, `parser_version`
-- **`source_chunks`** — `id`, `document_version_id`, `chunk_index`, `page_number`, `section`, `content`, `embedding` (pgvector), `visibility`, `metadata`
+- **`source_chunks`** — `id`, `document_version_id`, `chunk_index`, `page_number`, `section`, `content`, `embedding` (pgvector), `visibility`, `metadata` (incl. `origin` = official / instructor_defined, pinned curriculum version, compatibility, approval status, learner scope, source/amendment references)
 - **`curriculum_versions`** — `id`, `subject_id`, `version_number`, `status`, `source_set_hash`, `approved_by`, `approved_at`
 - **`modules`** — `id`, `curriculum_version_id`, `code`, `title`, `planned_hours`, `sort_order`
 - **`sequences`** — `id`, `module_id`, `code`, `title`, `planned_hours`, `sort_order`
 - **`competencies`** — `id`, `subject_id`, `code`, `description`, `source_reference`
-- **`instructor_amendments`** — `id`, `curriculum_version_id`, author, date, reason, affected sessions; separately versioned, never merged into official content
+- **`instructor_amendments`** — `id`, `curriculum_version_id`, author, date, reason, affected sessions, `lifecycle_status` (`draft` / `in_review` / `approved` / `rejected`), pinned creation version, compatibility confirmations; separately versioned, never merged into official content
 - **`curriculum_source_links`** — field-level provenance (extracted value → document version + page/section)
+
+**Two-layer rule (spec4 §3.5):** the Official Curriculum Layer and Instructor Enrichment Layer are structurally separate. Enrichment lives only in `instructor_amendments` / `instructor_defined` chunks; approval never modifies or advances an official version, and enrichment is pinned to its creation version until compatibility with a later version is explicitly confirmed.
 
 ### 3. Planning (ticket 08)
 

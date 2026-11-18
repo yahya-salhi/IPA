@@ -215,7 +215,7 @@ await logAuditEvent({
 });
 ```
 
-Event vocabulary matches the approved overview (its Audit & System Events section): `account_created` / `role_assigned`, `curriculum_approved`, `amendment_added`, `artifact_approved` / `artifact_rejected`, `release_published`, `unlock_granted` / `unlock_revoked`, `grade_confirmed`, `status_overridden`, `delivery_recorded`, `evidence_recorded`, `ai_run_lifecycle`, `data_deleted`.
+Event vocabulary matches the approved overview (its Audit & System Events section): `account_created` / `role_assigned`, `curriculum_approved`, `amendment_added`, `enrichment_approved` / `enrichment_rejected`, `enrichment_compatibility_confirmed`, `artifact_approved` / `artifact_rejected`, `release_published`, `unlock_granted` / `unlock_revoked`, `grade_confirmed`, `status_overridden`, `delivery_recorded`, `evidence_recorded`, `ai_run_lifecycle`, `data_deleted`.
 
 Logs never contain passwords, secrets, full sensitive learner records, or unnecessary conversation content (spec §14.2).
 

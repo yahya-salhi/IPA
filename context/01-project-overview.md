@@ -51,7 +51,7 @@ IPA reduces preparation and correction time while enforcing strict boundaries: u
 | Formateurs | 1 | Schema supports more later |
 | Cohorts | 1 operational cohort | Schema supports multiple; a second cohort is a validation extension (ticket 19) |
 | Content scope | First 3 séances, then expand | Prove the complete workflow before widening |
-| Curriculum sources | Official documents + labelled Formateur amendments | Provenance is never merged silently |
+| Curriculum sources | Immutable official documents + labelled instructor enrichment (Formateur amendments) | Two layers; provenance is never merged silently |
 | AI inference | Local model on the centre's server | Selected only after the hardware gate (ticket 02); cloud adapters stay disabled |
 | Fine-tuning | Excluded | Retrieval and bounded workflows instead |
 | Deployment | Local Windows Server / LAN, Docker Compose | Backup and restore demonstrated (tickets 03, 19) |
@@ -233,6 +233,7 @@ A back link to `/apprenant/sessions` appears on the session detail page.
 - **Deterministic validation:** module/sequence hours reconcile with approved totals; missing, duplicate or untraceable competency codes are detected.
 - **Review & approval:** the Formateur corrects fields beside their references and approves a curriculum version. Unapproved versions cannot drive planning or publication.
 - **Amendments (ticket 05):** Formateur additions are labelled separately (author, date, reason, affected sessions) and never presented as official requirements; replacements create new source versions; a newly approved version applies to future sessions by default and marks affected materials for re-review.
+- **Two content layers (spec4 §3.5, adopted 2026-11-18):** the **Official Curriculum Layer** is immutable and any unresolved blocking issue prevents its approval. The **Instructor Enrichment Layer** holds explicitly `instructor_defined` additions with its own `draft → in_review → approved | rejected` lifecycle, owned by the Formateur (no new role). Enrichment enters plans or learner delivery only when its pinned official version **and** the item itself are approved; reuse with a later official version requires explicit compatibility confirmation. Plans may compose both layers, but enrichment never becomes an official requirement.
 
 ### Séance Pack Generation & Publication (Journey B)
 
@@ -286,7 +287,7 @@ A back link to `/apprenant/sessions` appears on the session detail page.
 - Subjects are generic entities; each holds multiple curriculum versions (unique per subject + version number).
 - Official source documents (PDM, Guide Pédagogique, Guide d'Évaluation) are immutable once stored; a replacement creates a new source version with hash and parser version recorded.
 - Extracted curriculum data (modules, sequences, competencies, objectives) is a proposal until reviewed and approved.
-- Formateur amendments are separately versioned with author, date, reason and affected sessions — never merged into official content.
+- Instructor enrichment is recorded as separately versioned Formateur amendments (author, date, reason, affected sessions, lifecycle status, pinned curriculum version, compatibility confirmations) — never merged into official content.
 - Every generated artefact stores the exact curriculum and source versions used.
 
 ### Session Templates vs Session Deliveries
@@ -400,6 +401,8 @@ To ensure operational security and pedagogical privacy on the local pilot, the p
 | `account_created` / `role_assigned` | App-managed accounts are provisioned or roles change |
 | `curriculum_approved` | A curriculum version is approved |
 | `amendment_added` | A labelled Formateur amendment is recorded |
+| `enrichment_approved` / `enrichment_rejected` | Review decision on an instructor enrichment item (on its amendment record) |
+| `enrichment_compatibility_confirmed` | An enrichment item is explicitly confirmed compatible with a later official version |
 | `artifact_approved` / `artifact_rejected` | Review decisions on generated artefacts |
 | `release_published` | An immutable release is created (with version links) |
 | `unlock_granted` / `unlock_revoked` | Explicit unlocks per séance/cohort/learner |

@@ -4,6 +4,8 @@
 
 **Blocked by:** 04 — Import, review, and approve the official curriculum.
 
+**Design/contract source:** spec4 §3.5 "Two-layer content model" (adopted 2026-11-18). "Instructor Enrichment" is the layer; "Formateur amendment" remains its change record in `instructor_amendments`.
+
 **Status:** ready-for-agent
 
 - [ ] Original official documents cannot be edited after storage; a replacement creates a new source version.
@@ -12,3 +14,7 @@
 - [ ] A new approved curriculum version applies to future sessions by default; affected session templates and artefacts are marked for re-review.
 - [ ] The Formateur can compare two curriculum versions.
 - [ ] Corrections affecting already-unlocked séances are out of scope here; they are handled by ticket 12 once published releases exist.
+- [ ] Instructor enrichment items follow the independent lifecycle `draft → in_review → approved | rejected`, owned by the Formateur (no new role); they enter plans or learner delivery only when their pinned official version **and** the item itself are approved.
+- [ ] Approval/rejection emit `enrichment_approved` / `enrichment_rejected` events on the amendment record, and never modify or advance the official curriculum version.
+- [ ] Enrichment stays pinned to its creation version; reuse with a later official version requires explicit `enrichment_compatibility_confirmed` (a compatibility field, not a fifth lifecycle state), and old releases/submissions stay tied to their original version.
+- [ ] Approved enrichment remains classified `instructor_defined` in every payload and is never presented as an official requirement.

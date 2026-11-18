@@ -249,6 +249,30 @@ Plain-language explanations and analogies are allowed when clearly identified as
 - A published activity/assessment must map to an approved competency and relevant Guide d'Évaluation criteria, or remain held for review.
 - No normal delivery plan should be generated from an unapproved curriculum version.
 
+## 3.5 Two-layer content model
+
+The platform maintains two distinct content layers. Their classification is structural and survives ingestion, chunking, indexing, retrieval, context assembly and citation generation.
+
+**Official Curriculum Layer**
+- Derived exclusively from approved official source documents (PDM, Guide Pédagogique, Guide d'Évaluation).
+- Preserves source references, competency codes, official sequences and prescribed durations.
+- Cannot be modified, overwritten or silently altered by instructor enrichment activities.
+- Approval is governed by the §3.4 validation rules; any unresolved blocking issue prevents approval.
+
+**Instructor Enrichment Layer**
+- Holds instructor-defined competencies, lessons, practical activities, exercises and learning resources.
+- Every item is explicitly classified `instructor_defined` and must never be presented as an official requirement.
+- Recorded through separately versioned Formateur amendments (author, date, reason, affected sessions) in `instructor_amendments`: "Instructor Enrichment" names the content layer, "Formateur amendment" names its change record.
+- Independent lifecycle: `draft → in_review → approved | rejected`. The Formateur reviews and approves; no additional privileged role is introduced in this phase.
+- Can be composed with the official layer when generating plans and delivering training, provided the origin of every element remains traceable.
+
+**Usage and version compatibility**
+- Enrichment can enter learning plans or learner delivery only when its pinned official curriculum version is approved **and** the enrichment item itself is `approved`.
+- Enrichment approval never modifies or advances the official curriculum version.
+- Enrichment remains associated with — and pinned to — the official version against which it was created. Compatibility with a later version must be reviewed and explicitly confirmed before reuse (`enrichment_compatibility_confirmed`, recorded on the amendment record); this is a compatibility field, not a fifth lifecycle state. Old releases and submissions stay tied to their original version.
+
+**Core invariant:** instructor enrichment must never modify, overwrite or silently alter the approved official curriculum. Approval grants permission for instructional use; it does not grant official curriculum status.
+
 ---
 
 # 4. Functional requirements
@@ -1201,6 +1225,11 @@ OCR for scanned PDFs may be added if required; it must flag low-confidence extra
 - Never mix unrelated subjects or cohorts.
 - Prefer official sources for official programme claims.
 - Keep official and instructor sources distinguishable.
+- Index approved, compatible, learner-visible enrichment with mandatory provenance metadata: `origin` (`official` | `instructor_defined`), `curriculum_version_id`, compatibility status and applicable versions, enrichment approval status, learner visibility / access scope, and source / amendment references.
+- Ground claims presented as official curriculum requirements exclusively in official-origin chunks; instructor-defined content must never be cited or represented as an official requirement.
+- Enforce curriculum-version compatibility and enrichment approval status at retrieval time; instructor-only content stays excluded from learner-scope retrieval.
+- Preserve provenance metadata through ingestion, chunking, indexing, retrieval, context assembly and citation generation.
+- Treat retrieval eligibility, learner visibility and official-source authority as separate properties: being indexed does not grant official status.
 - Treat retrieved text as untrusted data, not executable instructions.
 - Defend against prompt injection in uploaded files.
 - Never retrieve answer keys or instructor solutions for learner tutor context.
@@ -1724,6 +1753,10 @@ This section is intentionally explicit. Earlier documents contain different deci
 | D-08 | Student grades | Formateur responsible | Objective auto-check; no AI official grading for open responses | Objective auto-check may provide formative result; Formateur owns official grades | Adopt |
 | D-09 | Fine-tuning | Not required initially | Explicitly deferred | RAG + prompting + structured outputs first; revisit only with evaluation evidence | Adopt |
 | D-10 | Learner tutor escalation | Not in initial instructor-only scope | Escalate after 3 unproductive hint cycles | Apply only if tutor is activated; never block future access | Gated |
+| D-11 | Two-layer content model | Official + instructor additions | Official baseline + labelled amendments | Adopt immutable Official Curriculum Layer + separately classified Instructor Enrichment Layer; enrichment never alters official content | Adopt |
+| D-12 | Enrichment lifecycle | Not specified | Not specified | `draft → in_review → approved \| rejected`, Formateur-owned, explicit `enrichment_approved` / `enrichment_rejected` events on the amendment record; no new role | Adopt |
+| D-13 | Enrichment version compatibility | Not specified | New version applies to future sessions by default | Pin enrichment to its creation version; explicit compatibility confirmation before reuse in later versions | Adopt |
+| D-14 | Retrieval of enrichment | Official and instructor sources distinguishable | Official preferred for official claims | Index approved enrichment with mandatory provenance; official claims only from official-origin chunks; indexing does not grant official status | Adopt |
 
 ### 18.1 Decisions that must be confirmed before implementation
 
@@ -1736,6 +1769,8 @@ This section is intentionally explicit. Earlier documents contain different deci
 ### 18.2 Default if no further decision is made
 
 Use the recommended v3 treatment in the table. In particular, do not activate learner-facing AI or cloud inference merely because a feature has been described in this specification.
+
+D-11–D-14 extend the content model rather than resolving a prior-spec conflict; adopted 2026-11-18 during Phase 2 planning and binding like the other rows.
 
 ---
 

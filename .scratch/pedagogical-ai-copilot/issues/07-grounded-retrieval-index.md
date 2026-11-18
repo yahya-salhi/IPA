@@ -13,3 +13,6 @@
 - [ ] Instructor-only chunks (answer keys, corrections, instructor-only visibility) cannot be retrieved in a learner-scoped query — verified by tests.
 - [ ] Retrieved text is treated as untrusted data, not instructions; prompt-injection resistance is tested with an injected uploaded document.
 - [ ] When no relevant source exists, the system reports "source not found" instead of inventing citations.
+- [ ] Approved, compatible, learner-visible enrichment is indexed with mandatory metadata: `origin` (`official` / `instructor_defined`), pinned `curriculum_version_id`, compatibility status/applicable versions, approval status, learner visibility/access scope, and source/amendment references. Provenance survives ingestion, chunking, indexing, retrieval, context assembly and citation generation.
+- [ ] A known-corpus test proves claims presented as official curriculum requirements are grounded only in official-origin chunks — zero instructor-origin chunks returned for such claims — and that instructor-defined content is never cited as an official requirement.
+- [ ] Retrieval enforces curriculum-version compatibility and enrichment approval status; being indexed never grants official status, and instructor-only content stays excluded from learner-scope queries.
