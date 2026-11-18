@@ -147,24 +147,21 @@ export function LoginPage() {
 
       {/* ── 3. Left Brand Panel ──────────────────────────────────────────── */}
       <aside className="relative z-20 hidden min-h-screen w-[46%] flex-col justify-between px-10 py-10 xl:px-16 xl:py-14 lg:flex">
-        {/* Brand header */}
+        {/* Brand header — emblem image + HTML wordmark (baked wordmark is
+            illegible on the dark panel; emblem-only crop + token text is crisp) */}
         <div className="flex items-center gap-4">
           <img
-            src="/images/logo-icon-dark.jpg"
-            alt="Logo Pedagogical AI"
-            className="h-18 w-18 shrink-0 rounded-2xl border border-border-void bg-void-surface object-contain shadow-lg xl:h-20 xl:w-20"
+            src="/images/logoipa-emblem.png"
+            alt="Pedagogical AI Assistant"
+            className="h-16 w-auto shrink-0 object-contain xl:h-20"
           />
           <div>
-            <span className="block text-2xl font-extrabold tracking-tight text-text-inverted leading-tight xl:text-3xl">
+            <span className="block text-2xl font-extrabold leading-tight tracking-tight text-text-inverted xl:text-3xl">
               Pedagogical AI Assistant
             </span>
             <span className="mt-0.5 block text-xs font-semibold tracking-wider text-text-inverted-muted uppercase xl:text-sm">
               Former · Accompagner · Évaluer
             </span>
-            <div
-              className="mt-2 h-0.5 w-24 rounded-full"
-              style={{ background: "var(--color-tutor-cyan)" }}
-            />
           </div>
         </div>
 
@@ -232,12 +229,12 @@ export function LoginPage() {
             </button>
           </div>
 
-          {/* Big logo icon */}
+          {/* Big logo — logoipa emblem cropped to the square tile */}
           <div className="mt-2 flex justify-center">
             <img
-              src="/images/logo-icon.jpg"
-              alt="Pedagogical AI Copilot"
-              className="h-28 w-28 xl:h-32 xl:w-32 object-contain"
+              src="/images/logoipa.png"
+              alt="Pedagogical AI Assistant"
+              className="h-28 w-28 rounded-2xl object-cover object-top xl:h-32 xl:w-32"
             />
           </div>
 

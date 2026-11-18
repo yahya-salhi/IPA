@@ -1,14 +1,5 @@
 import { useState } from "react";
-import {
-  ArrowRight,
-  Bell,
-  ChevronDown,
-  Cpu,
-  Headphones,
-  LogOut,
-  Search,
-  Sun,
-} from "lucide-react";
+import { ArrowRight, Bell, ChevronDown, Cpu, Headphones, LogOut, Search, Sun } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useLogout, useSession } from "../features/auth/use-session";
@@ -23,7 +14,7 @@ function SidebarLink({ item }: { item: NavItem }) {
       to={item.to}
       end={item.end}
       className={({ isActive }) =>
-        `group relative flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium transition-colors ${
+        `group relative flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-colors ${
           isActive
             ? "bg-primary-cobalt font-semibold text-white shadow-sm"
             : "text-text-inverted/85 hover:bg-void-surface hover:text-text-inverted"
@@ -39,11 +30,11 @@ function SidebarLink({ item }: { item: NavItem }) {
               aria-hidden="true"
             />
           )}
-          <Icon className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+          <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
           {item.hasSubmenu && (
             <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+              className={`h-4 w-4 shrink-0 transition-transform ${
                 isActive
                   ? "text-white"
                   : "text-text-inverted-muted/70 group-hover:text-text-inverted"
@@ -88,22 +79,19 @@ export function FormateurLayout() {
   return (
     <div className="min-h-screen bg-background">
       {/* Fixed Sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-20 flex w-62.5 flex-col border-r border-border-void bg-void-indigo">
-        {/* Brand block — centered logo + wordmark + baseline, as in the mockup */}
+      <aside className="fixed inset-y-0 left-0 z-20 flex w-70 flex-col border-r border-border-void bg-void-indigo">
+        {/* Brand block — emblem image + HTML wordmark (the baked wordmark is
+            illegible on the dark sidebar; emblem-only crop + token text is crisp) */}
         <div className="flex flex-col items-center gap-1.5 border-b border-border-void/70 px-4 pt-5 pb-4 text-center">
           <img
-            src="/images/logo-icon-dark.jpg"
-            alt="Pedagogical AI Copilot"
-            className="h-14 w-14 shrink-0 rounded-lg object-contain"
+            src="/images/logoipa-emblem.png"
+            alt="Pedagogical AI Assistant"
+            className="h-16 w-auto shrink-0 object-contain"
           />
-          <p className="text-base font-bold leading-tight tracking-tight text-text-inverted">
-            Pedagogical
-            <br />
-            AI Copilot
+          <p className="text-lg font-bold leading-tight tracking-tight text-text-inverted">
+            Pedagogical AI Assistant
           </p>
-          <p className="text-[11px] text-text-inverted-muted">
-            Former · Accompagner · Évaluer
-          </p>
+          <p className="text-[11px] text-text-inverted-muted">Former · Accompagner · Évaluer</p>
         </div>
 
         {/* Main Navigation */}
@@ -187,7 +175,10 @@ export function FormateurLayout() {
                 </p>
               </div>
             </div>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-inverted-muted" aria-hidden="true" />
+            <ChevronDown
+              className="h-3.5 w-3.5 shrink-0 text-text-inverted-muted"
+              aria-hidden="true"
+            />
           </div>
 
           <button
@@ -203,7 +194,7 @@ export function FormateurLayout() {
       </aside>
 
       {/* Main Container */}
-      <div className="ml-62.5 flex min-h-screen flex-col">
+      <div className="ml-70 flex min-h-screen flex-col">
         {/* Topbar Header (mockup: search pill · notifications · theme · langue) */}
         <header className="sticky top-0 z-10 flex h-16 items-center justify-between gap-4 border-b border-border bg-surface px-6 shadow-xs">
           {/* Global Search Bar */}
