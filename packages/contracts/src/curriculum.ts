@@ -139,6 +139,13 @@ export const extractionResponseSchema = z.object({
 });
 export type ExtractionResponse = z.infer<typeof extractionResponseSchema>;
 
+export const curriculumApprovalResponseSchema = z.object({
+  versionId: z.uuid(),
+  status: z.literal("approved"),
+  approvedBy: z.uuid(),
+  approvedAt: z.iso.datetime(),
+});
+
 export const curriculumCorrectionSchema = z.object({
   fieldPath: z.string().min(1),
   value: z.union([z.string(), z.number()]),

@@ -15,7 +15,12 @@ import type {
 import { extractionResponseSchema, sourceDocumentSchema } from "@ipa/contracts";
 import { createApp } from "../src/app.js";
 import type { Db } from "../src/db/client.js";
-import { curriculumVersions, sourceDocumentVersions, subjects } from "../src/db/schema.js";
+import {
+  auditEvents,
+  curriculumVersions,
+  sourceDocumentVersions,
+  subjects,
+} from "../src/db/schema.js";
 import type { SourceParser } from "../src/ports/source-parser.js";
 import { apiEnv, createTestDb, createTestUser, login } from "./fixtures.js";
 
@@ -204,6 +209,78 @@ describe("curriculum extraction and review API", () => {
       .from(sourceDocumentVersions)
       .where(eq(sourceDocumentVersions.documentId, document.id));
     expect(versions.map((version) => version.versionNumber)).toEqual([1, 2]);
+  });
+
+  it("refuse l'approbation d'une version avec un blocage", async () => {
+    const blocked: ParsedDocument = {
+      ...parsedDocument,
+      elements: [
+        {
+          kind: "text",
+          text: "Module 1 Maintenance",
+          location: "page 1",
+          heading_path: [],
+          table: null,
+        },
+        {
+          kind: "text",
+          text: "Durée 100 heures",
+          location: "page 1",
+          heading_path: [],
+          table: null,
+        },
+      ],
+    };
+    parser = { parse: async () => blocked };
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+    const result = await extract();
+    expect(result.issues.some((issue) => issue.code === "module_hours_mismatch")).toBe(true);
+
+    const response = await request(app)
+      .post(`/api/curriculum/versions/${result.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({});
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe("CONFLICT");
+    expect(
+      await db.select().from(auditEvents).where(eq(auditEvents.targetId, result.versionId)),
+    ).toEqual([]);
+  });
+
+  it("approuve une version propre et journalise la décision", async () => {
+    const clean: ParsedDocument = {
+      ...parsedDocument,
+      elements: [
+        {
+          kind: "text",
+          text: "Module 1 Maintenance",
+          location: "page 1",
+          heading_path: [],
+          table: null,
+        },
+        { kind: "text", text: "Durée 0 heures", location: "page 1", heading_path: [], table: null },
+      ],
+    };
+    parser = { parse: async () => clean };
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+    const result = await extract();
+    expect(result.issues).toEqual([]);
+
+    const response = await request(app)
+      .post(`/api/curriculum/versions/${result.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({ note: "Dossier complet" });
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe("approved");
+    const audit = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, result.versionId));
+    expect(audit).toHaveLength(1);
   });
 
   it("échoue proprement quand le moteur est indisponible", async () => {

@@ -4,6 +4,8 @@ import path from "node:path";
 import express, { Router } from "express";
 import { z } from "zod";
 import {
+  curriculumApprovalRequestSchema,
+  curriculumApprovalResponseSchema,
   curriculumCorrectionSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
@@ -17,7 +19,9 @@ import { AppError } from "../http/errors.js";
 import { requireAuth, requireRole, requireSession } from "../http/session.js";
 import { validate } from "../http/validation.js";
 import {
+  approveCurriculumVersion,
   createCurriculumDraft,
+  CurriculumApprovalBlockedError,
   getCurriculumProposal,
   listCurriculumIssues,
   listSourceDocuments,
@@ -210,6 +214,43 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
         });
         res.status(200).json({ issueId, decision });
       } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/versions/:versionId/approve",
+    validate({ params: versionParamsSchema, body: curriculumApprovalRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { versionId } = req.validated?.params as { versionId: string };
+        const { note } = req.validated?.body as { note?: string };
+        const approved = await approveCurriculumVersion(deps.db, {
+          versionId,
+          actorId: requireSession(req).sub,
+          note,
+        });
+        res.status(200).json(
+          curriculumApprovalResponseSchema.parse({
+            versionId: approved.id,
+            status: "approved",
+            approvedBy: approved.approvedBy,
+            approvedAt: approved.approvedAt,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof CurriculumApprovalBlockedError) {
+          next(
+            new AppError(
+              409,
+              "CONFLICT",
+              error.message,
+              error.issues.map((issue) => ({ field: issue.fieldPath, message: issue.message })),
+            ),
+          );
+          return;
+        }
         next(error);
       }
     },
