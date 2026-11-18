@@ -372,7 +372,7 @@ export function DashboardPage() {
           className="absolute inset-0 h-full w-full object-cover object-left"
         />
         <div
-          className="absolute inset-y-0 right-0 w-24 bg-gradient-to-r from-primary-cobalt/0 to-primary-cobalt md:w-32"
+          className="absolute inset-y-0 right-0 w-24 bg-linear-to-r from-primary-cobalt/0 to-primary-cobalt md:w-32"
           aria-hidden="true"
         />
 
@@ -576,7 +576,7 @@ export function DashboardPage() {
 
         <aside className="flex flex-col gap-4 xl:col-span-3 xl:col-start-10 xl:row-span-2 xl:row-start-1">
           <MiniCalendar />
-          <div className="relative aspect-[2/1] w-full overflow-hidden rounded-xl">
+          <div className="relative aspect-2/1 w-full overflow-hidden rounded-xl">
             <img
               src="/images/card-excellence-pedagogique.png"
               alt="Excellence pédagogique — Ensemble pour une formation de qualité"

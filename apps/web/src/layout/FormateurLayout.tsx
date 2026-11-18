@@ -16,7 +16,7 @@ function SidebarLink({ item }: { item: NavItem }) {
       className={({ isActive }) =>
         `group relative flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-colors ${
           isActive
-            ? "bg-primary-cobalt font-semibold text-white shadow-sm"
+            ? "bg-primary-cobalt font-semibold text-primary-cobalt-fg shadow-sm"
             : "text-text-inverted/85 hover:bg-void-surface hover:text-text-inverted"
         }`
       }
@@ -36,7 +36,7 @@ function SidebarLink({ item }: { item: NavItem }) {
             <ChevronDown
               className={`h-4 w-4 shrink-0 transition-transform ${
                 isActive
-                  ? "text-white"
+                  ? "text-primary-cobalt-fg"
                   : "text-text-inverted-muted/70 group-hover:text-text-inverted"
               }`}
               aria-hidden="true"
@@ -225,7 +225,7 @@ export function FormateurLayout() {
               className="relative rounded-full p-2 text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary"
             >
               <Bell className="h-5 w-5" aria-hidden="true" />
-              <span className="absolute -right-0.5 -top-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-status-red text-[10px] font-bold text-white shadow-xs">
+              <span className="absolute -right-0.5 -top-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-status-red text-[10px] font-bold text-text-inverted shadow-xs">
                 3
               </span>
             </button>
