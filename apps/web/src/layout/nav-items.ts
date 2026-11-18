@@ -5,7 +5,6 @@ import {
   FileText,
   FolderTree,
   Home,
-  LayoutDashboard,
   LineChart,
   Settings,
   Users,
