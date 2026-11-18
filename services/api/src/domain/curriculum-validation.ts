@@ -15,7 +15,13 @@ function makeIssue(
 ): CurriculumIssue {
   return {
     code,
-    severity: code === "instructor_defined_code" ? "warning" : "blocking",
+    severity:
+      code === "instructor_defined_code" ||
+      code === "unmapped_content" ||
+      code === "empty_or_scanned_page" ||
+      code === "malformed_page"
+        ? "warning"
+        : "blocking",
     fieldPath,
     message: CURRICULUM_ISSUE_MESSAGES[code],
     references,

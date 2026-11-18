@@ -129,6 +129,7 @@ export const curriculumVersions = pgTable(
     versionNumber: integer("version_number").notNull(),
     status: text("status").notNull().default("draft"),
     sourceSetHash: text("source_set_hash").notNull().default(""),
+    proposalJson: jsonb("proposal_json").$type<unknown>().notNull().default({}),
     approvedBy: uuid("approved_by").references(() => users.id),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -268,4 +269,24 @@ export const curriculumIssues = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("curriculum_issues_version_idx").on(table.curriculumVersionId)],
+);
+
+export const curriculumCorrections = pgTable(
+  "curriculum_corrections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    fieldPath: text("field_path").notNull(),
+    value: jsonb("value").$type<string | number>().notNull(),
+    decidedBy: uuid("decided_by")
+      .notNull()
+      .references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("curriculum_corrections_version_idx").on(table.curriculumVersionId, table.fieldPath),
+  ],
 );

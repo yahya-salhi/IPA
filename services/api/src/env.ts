@@ -8,6 +8,8 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(52_428_800),
   STORAGE_ROOT: z.string().min(1).default("storage"),
+  AI_ENGINE_URL: z.url().default("http://127.0.0.1:8000"),
+  AI_ENGINE_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

@@ -33,7 +33,7 @@ export async function listSubjects(db: Db, pagination: SubjectPagination): Promi
   const rows = await db
     .select()
     .from(subjects)
-    .orderBy(asc(subjects.name))
+    .orderBy(asc(subjects.name), asc(subjects.id))
     .limit(pagination.limit)
     .offset(pagination.offset);
   return rows.map(toDto);

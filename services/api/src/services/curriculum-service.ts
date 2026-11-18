@@ -1,16 +1,18 @@
 import { eq, inArray, sql } from "drizzle-orm";
-import type {
-  CurriculumIssue,
-  CurriculumProposal,
-  ExtractedConflictValue,
-  IssueResolution,
-  ProvenanceReference,
-  SourceCategory,
+import {
+  curriculumProposalSchema,
+  type CurriculumIssue,
+  type CurriculumProposal,
+  type ExtractedConflictValue,
+  type IssueResolution,
+  type ProvenanceReference,
+  type SourceCategory,
 } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
 import {
   auditEvents,
   competencies,
+  curriculumCorrections,
   curriculumIssues,
   curriculumSourceLinks,
   curriculumVersions,
@@ -180,7 +182,11 @@ function collectReferences(
 /** Persists an extracted proposal as a versioned draft with provenance and review issues. */
 export async function createCurriculumDraft(
   db: Db,
-  input: { proposal: CurriculumProposal; sourceSetHash?: string },
+  input: {
+    proposal: CurriculumProposal;
+    sourceSetHash?: string;
+    extraIssues?: CurriculumIssue[];
+  },
 ): Promise<{ id: string; versionNumber: number }> {
   const proposal = input.proposal;
   const report = validateCurriculumProposal(proposal);
@@ -201,6 +207,7 @@ export async function createCurriculumDraft(
           versionNumber,
           status: "draft",
           sourceSetHash: input.sourceSetHash ?? "",
+          proposalJson: proposal,
         })
         .returning({ id: curriculumVersions.id }),
       "version de curriculum",
@@ -330,9 +337,10 @@ export async function createCurriculumDraft(
     const conflictValues = new Map<string, ExtractedConflictValue[]>(
       proposal.conflicts.map((conflict) => [conflict.fieldPath, conflict.values]),
     );
-    if (report.issues.length > 0) {
+    const issues = [...report.issues, ...(input.extraIssues ?? [])];
+    if (issues.length > 0) {
       await tx.insert(curriculumIssues).values(
-        report.issues.map((issue) => ({
+        issues.map((issue) => ({
           curriculumVersionId: version.id,
           code: issue.code,
           severity: issue.severity,
@@ -493,5 +501,98 @@ export async function approveCurriculumVersion(
       approvedBy: updated.approvedBy,
       approvedAt: updated.approvedAt?.toISOString() ?? null,
     };
+  });
+}
+
+function setFieldValue(target: object, fieldPath: string, value: string | number): void {
+  const tokens = fieldPath.replace(/\[(\d+)\]/g, ".$1").split(".");
+  let current: unknown = target;
+  for (const token of tokens.slice(0, -1)) {
+    if (typeof current !== "object" || current === null) return;
+    current = (current as Record<string, unknown>)[token];
+  }
+  const last = tokens.at(-1);
+  if (last === undefined || typeof current !== "object" || current === null) return;
+  const parent = current as Record<string, unknown>;
+  const field = parent[last];
+  // Extracted fields are { value, references } objects: keep their provenance.
+  if (typeof field === "object" && field !== null && "value" in field) {
+    (field as { value: string | number }).value = value;
+  } else {
+    parent[last] = value;
+  }
+}
+
+/** Returns the reviewed proposal: extracted snapshot with Formateur corrections applied. */
+export async function getCurriculumProposal(
+  db: Db,
+  versionId: string,
+): Promise<CurriculumProposal | null> {
+  const rows = await db
+    .select({
+      proposalJson: curriculumVersions.proposalJson,
+    })
+    .from(curriculumVersions)
+    .where(eq(curriculumVersions.id, versionId));
+  const row = rows[0];
+  if (!row) return null;
+  const proposal = curriculumProposalSchema.parse(row.proposalJson);
+  const corrections = await db
+    .select({ fieldPath: curriculumCorrections.fieldPath, value: curriculumCorrections.value })
+    .from(curriculumCorrections)
+    .where(eq(curriculumCorrections.curriculumVersionId, versionId));
+  for (const correction of corrections) {
+    setFieldValue(proposal, correction.fieldPath, correction.value);
+  }
+  return proposal;
+}
+
+/** Corrections are stored separately — the extracted original stays untouched. */
+export async function recordCurriculumCorrection(
+  db: Db,
+  input: { versionId: string; fieldPath: string; value: string | number; decidedBy: string },
+): Promise<void> {
+  await db.insert(curriculumCorrections).values({
+    curriculumVersionId: input.versionId,
+    fieldPath: input.fieldPath,
+    value: input.value,
+    decidedBy: input.decidedBy,
+  });
+}
+
+export async function replaceSourceDocument(
+  db: Db,
+  input: {
+    documentId: string;
+    storageKey: string;
+    mimeType: string;
+    sizeBytes: number;
+    sha256: string;
+  },
+): Promise<SourceDocumentRecord> {
+  return db.transaction(async (tx) => {
+    const document = requireFirst(
+      await tx.select().from(sourceDocuments).where(eq(sourceDocuments.id, input.documentId)),
+      "document source",
+    );
+    const versions = await tx
+      .select({ versionNumber: sourceDocumentVersions.versionNumber })
+      .from(sourceDocumentVersions)
+      .where(eq(sourceDocumentVersions.documentId, input.documentId));
+    const versionNumber =
+      versions.reduce((max, version) => Math.max(max, version.versionNumber), 0) + 1;
+    const version = requireFirst(
+      await tx
+        .insert(sourceDocumentVersions)
+        .values({
+          documentId: document.id,
+          versionNumber,
+          storageKey: input.storageKey,
+          extractionStatus: "pending",
+        })
+        .returning(),
+      "nouvelle version du document",
+    );
+    return toDocumentRecord(document, version);
   });
 }

@@ -13,6 +13,7 @@ export type ProvenanceReference = z.infer<typeof provenanceReferenceSchema>;
 
 export const sourceDocumentSchema = z.object({
   id: z.uuid(),
+  versionId: z.uuid(),
   subjectId: z.uuid(),
   category: sourceCategorySchema,
   originalFilename: z.string().min(1, "Le nom du fichier est obligatoire."),
@@ -91,6 +92,7 @@ export const curriculumProposalSchema = z.object({
   competencies: z.array(competencyProposalSchema),
   evaluationCriteria: z.array(evaluationCriterionProposalSchema),
   conflicts: z.array(extractedConflictSchema),
+  unmappedLocations: z.array(z.string()).default([]),
   approvedTotalsHours: z.number().int().positive().optional(),
 });
 export type CurriculumProposal = z.infer<typeof curriculumProposalSchema>;
@@ -109,6 +111,7 @@ export const issueResolutionSchema = z.object({
 export type IssueResolution = z.infer<typeof issueResolutionSchema>;
 
 export const curriculumIssueSchema = z.object({
+  id: z.uuid().optional(),
   code: z.string().min(1),
   severity: issueSeveritySchema,
   fieldPath: z.string().min(1),
@@ -129,6 +132,23 @@ export const curriculumApprovalRequestSchema = z.object({
 });
 export type CurriculumApprovalRequest = z.infer<typeof curriculumApprovalRequestSchema>;
 
+export const extractionResponseSchema = z.object({
+  versionId: z.uuid(),
+  proposal: curriculumProposalSchema,
+  issues: z.array(curriculumIssueSchema),
+});
+export type ExtractionResponse = z.infer<typeof extractionResponseSchema>;
+
+export const curriculumCorrectionSchema = z.object({
+  fieldPath: z.string().min(1),
+  value: z.union([z.string(), z.number()]),
+});
+export type CurriculumCorrection = z.infer<typeof curriculumCorrectionSchema>;
+
+export const issueResolutionRequestSchema = z.object({
+  decision: z.string().trim().min(1, "La décision de résolution est obligatoire."),
+});
+
 /** French issue copy lives here so the API and the Studio show the same wording. */
 export const CURRICULUM_ISSUE_MESSAGES = {
   missing_reference:
@@ -144,5 +164,8 @@ export const CURRICULUM_ISSUE_MESSAGES = {
     "Ce code de compétence n'est rattaché à aucune source et n'est pas identifié comme défini par le formateur.",
   instructor_defined_code:
     "Ce code est défini par le formateur : il n'est pas une exigence officielle.",
+  unmapped_content: "Ce contenu source n'a pas pu être rattaché à la structure du programme.",
+  empty_or_scanned_page: "Cette page est vide ou scannée : fournir un document texte.",
+  malformed_page: "Cette page est illisible et doit être vérifiée.",
 } as const;
 export type CurriculumIssueCode = keyof typeof CURRICULUM_ISSUE_MESSAGES;
