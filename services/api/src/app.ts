@@ -5,6 +5,7 @@ import { requestContext } from "./http/request-context.js";
 import { errorEnvelope, errorMiddleware } from "./http/errors.js";
 import { makeAuthRouter } from "./routes/auth-routes.js";
 import { makeSubjectRouter } from "./routes/subject-routes.js";
+import { makeCurriculumRouter } from "./routes/curriculum-routes.js";
 import { makeHealthRouter } from "./routes/health-routes.js";
 import type { AppDeps } from "./app-deps.js";
 
@@ -26,6 +27,7 @@ export function createApp(deps: AppDeps): express.Express {
 
   app.use("/api/auth", makeAuthRouter(deps));
   app.use("/api/subjects", makeSubjectRouter(deps));
+  app.use("/api/curriculum", makeCurriculumRouter(deps));
   app.use("/api", makeHealthRouter(deps));
 
   app.use((req, res) => {

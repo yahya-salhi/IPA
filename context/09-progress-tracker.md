@@ -72,6 +72,7 @@ Evidence: scripted browser-identical flow through the nginx proxy on the deploye
 **Adopted 2026-11-18:** two-layer content model, independent enrichment lifecycle, version-compatibility pinning, provenance-preserving retrieval (spec4 §3.5 / §10.5 / D-11–D-14); ticket 04 parses synchronously with bounds, no OCR, hard-blocked approval.
 
 - 🔄 **04 · Import & approve curriculum**
+  - ✅ Implementation steps 1–4 (branch `feature/ticket-04-import-approve-curriculum`): curriculum contracts + pure validators (9 unit tests), migration 0002 + versioned draft/approval service (4 integration tests), Python AI-engine parsers (6 pytest tests), and the Formateur-only source upload API with SHA-256, generated storage keys outside the web root and `source_document_uploaded` audit event (4 API tests). Extraction/review/approval wiring and UI still open.
   - [x] Curriculum Studio review surface transcribed from the approved mockup using token classes and registry patterns
   - [ ] Upload accepts PDF, DOCX and XLSX with type/size limits; originals are hashed, versioned, and stored outside the public web root
   - [ ] Empty, scanned, malformed or unsupported pages are detected and flagged

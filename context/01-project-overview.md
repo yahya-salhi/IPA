@@ -400,6 +400,7 @@ To ensure operational security and pedagogical privacy on the local pilot, the p
 |---|---|
 | `account_created` / `role_assigned` | App-managed accounts are provisioned or roles change |
 | `curriculum_approved` | A curriculum version is approved |
+| `source_document_uploaded` | An official source original is stored with its hash and version |
 | `amendment_added` | A labelled Formateur amendment is recorded |
 | `enrichment_approved` / `enrichment_rejected` | Review decision on an instructor enrichment item (on its amendment record) |
 | `enrichment_compatibility_confirmed` | An enrichment item is explicitly confirmed compatible with a later official version |

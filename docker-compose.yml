@@ -38,6 +38,9 @@ services:
       SEED_FORMATEUR_NAME: ${SEED_FORMATEUR_NAME:?set SEED_FORMATEUR_NAME in .env}
       SEED_FORMATEUR_USERNAME: ${SEED_FORMATEUR_USERNAME:?set SEED_FORMATEUR_USERNAME in .env}
       SEED_FORMATEUR_PASSWORD: ${SEED_FORMATEUR_PASSWORD:?set SEED_FORMATEUR_PASSWORD in .env}
+    volumes:
+      # Original curriculum documents — outside the web root, persisted across rebuilds.
+      - sourcedata:/repo/storage
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/api/health || exit 1"]
       interval: 10s
@@ -64,3 +67,4 @@ services:
 
 volumes:
   pgdata:
+  sourcedata:

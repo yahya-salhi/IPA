@@ -6,6 +6,8 @@ const envSchema = z.object({
   DATABASE_URL: z.url(),
   SESSION_SECRET: z.string().min(32),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(52_428_800),
+  STORAGE_ROOT: z.string().min(1).default("storage"),
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

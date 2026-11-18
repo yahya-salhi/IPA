@@ -70,6 +70,24 @@ export function errorMiddleware(): (
       typeof err === "object" &&
       err !== null &&
       "type" in err &&
+      (err as { type?: unknown }).type === "entity.too.large"
+    ) {
+      res
+        .status(413)
+        .json(
+          errorEnvelope(
+            "UPLOAD_TOO_LARGE",
+            requestId,
+            "Le fichier dépasse la taille autorisée.",
+            [],
+          ),
+        );
+      return;
+    }
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "type" in err &&
       (err as { type?: unknown }).type === "entity.parse.failed"
     ) {
       res

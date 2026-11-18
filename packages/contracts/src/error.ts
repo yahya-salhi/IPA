@@ -10,6 +10,7 @@ export const ERROR_CODES = [
   "VALIDATION_FAILED",
   "NOT_FOUND",
   "CONFLICT",
+  "UPLOAD_TOO_LARGE",
   "INTERNAL_ERROR",
 ] as const;
 
