@@ -14,7 +14,7 @@ function SidebarLink({ item }: { item: NavItem }) {
       to={item.to}
       end={item.end}
       className={({ isActive }) =>
-        `group relative flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-colors ${
+        `group relative flex items-center gap-3 rounded-lg px-3.5 py-3 text-sm font-medium transition-colors ${
           isActive
             ? "bg-primary-cobalt font-semibold text-primary-cobalt-fg shadow-sm"
             : "text-text-inverted/85 hover:bg-void-surface hover:text-text-inverted"
@@ -26,15 +26,15 @@ function SidebarLink({ item }: { item: NavItem }) {
           {/* 07 §1 — the active item carries the cyan leading highlight, inside the pill */}
           {isActive && (
             <span
-              className="absolute left-1 top-1/2 h-4.5 w-0.5 -translate-y-1/2 rounded-full bg-tutor-cyan"
+              className="absolute left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-tutor-cyan"
               aria-hidden="true"
             />
           )}
-          <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <Icon className="h-5.5 w-5.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
           {item.hasSubmenu && (
             <ChevronDown
-              className={`h-4 w-4 shrink-0 transition-transform ${
+              className={`h-4.5 w-4.5 shrink-0 transition-transform ${
                 isActive
                   ? "text-primary-cobalt-fg"
                   : "text-text-inverted-muted/70 group-hover:text-text-inverted"
@@ -79,25 +79,25 @@ export function FormateurLayout() {
   return (
     <div className="min-h-screen bg-background">
       {/* Fixed Sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-20 flex w-70 flex-col border-r border-border-void bg-void-indigo">
+      <aside className="fixed inset-y-0 left-0 z-20 flex w-75 flex-col border-r border-border-void bg-void-indigo">
         {/* Brand block — emblem image + HTML wordmark (the baked wordmark is
             illegible on the dark sidebar; emblem-only crop + token text is crisp) */}
-        <div className="flex flex-col items-center gap-1.5 border-b border-border-void/70 px-4 pt-5 pb-4 text-center">
+        <div className="flex flex-col items-center gap-1.5 border-b border-border-void/70 px-4 pt-6 pb-5 text-center">
           <img
             src="/images/logoipa-emblem.png"
             alt="Pedagogical AI Assistant"
-            className="h-16 w-auto shrink-0 object-contain"
+            className="h-18 w-auto shrink-0 object-contain"
           />
-          <p className="text-lg font-bold leading-tight tracking-tight text-text-inverted">
+          <p className="text-xl font-bold leading-tight tracking-tight text-text-inverted">
             Pedagogical AI Assistant
           </p>
-          <p className="text-[11px] text-text-inverted-muted">Former · Accompagner · Évaluer</p>
+          <p className="text-xs text-white">Former · Accompagner · Évaluer</p>
         </div>
 
         {/* Main Navigation */}
         <nav
           aria-label="Navigation principale"
-          className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3"
+          className="flex-1 space-y-1 overflow-y-auto px-3 py-3"
         >
           {NAV_MAIN.map((item) => (
             <SidebarLink key={item.to} item={item} />
@@ -194,7 +194,7 @@ export function FormateurLayout() {
       </aside>
 
       {/* Main Container */}
-      <div className="ml-70 flex min-h-screen flex-col">
+      <div className="ml-75 flex min-h-screen flex-col">
         {/* Topbar Header (mockup: search pill · notifications · theme · langue) */}
         <header className="sticky top-0 z-10 flex h-16 items-center justify-between gap-4 border-b border-border bg-surface px-6 shadow-xs">
           {/* Global Search Bar */}
