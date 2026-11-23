@@ -20,6 +20,8 @@ COPY apps/web/src apps/web/src
 RUN npm run build -w @ipa/contracts && npm run build -w @ipa/web
 
 FROM nginx:1.29-alpine AS runtime
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+ENV NGINX_ENVSUBST_FILTER=^MAX_UPLOAD_BYTES$
+ENV MAX_UPLOAD_BYTES=52428800
+COPY apps/web/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 80

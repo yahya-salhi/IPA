@@ -81,6 +81,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
     ports:
       - "${WEB_PORT:-8080}:80"
     healthcheck:
