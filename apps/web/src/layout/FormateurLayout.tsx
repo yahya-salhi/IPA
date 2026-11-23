@@ -125,7 +125,7 @@ export function FormateurLayout() {
                 </div>
               </div>
               <Link
-                to="/formateur/curriculum"
+                to={`/formateur/subjects/${activeSubject.id}/curriculum`}
                 className="mt-2 flex h-6.5 w-full items-center justify-center rounded-md border border-border-void bg-void-indigo text-[11px] font-medium text-text-inverted transition-colors hover:bg-void-surface"
               >
                 Ouvrir dans le Studio

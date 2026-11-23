@@ -6,9 +6,12 @@ import {
   curriculumApprovalRequestSchema,
   curriculumApprovalResponseSchema,
   curriculumCorrectionSchema,
+  curriculumVersionListResponseSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
+  issueResolutionResponseSchema,
   sourceCategorySchema,
+  sourceDocumentListResponseSchema,
   sourceDocumentSchema,
 } from "@ipa/contracts";
 import type { AppDeps } from "../app-deps.js";
@@ -24,10 +27,13 @@ import {
   CurriculumApprovalBlockedError,
   CurriculumApprovalStaleError,
   getCurriculumProposal,
+  getCurriculumVersion,
   listCurriculumIssues,
+  listCurriculumVersions,
   listSourceDocuments,
   recordCurriculumCorrection,
   resolveCurriculumIssue,
+  type CurriculumVersionSummary,
   type ExtractedDocumentVersionUpdate,
 } from "../services/curriculum-service.js";
 import {
@@ -48,11 +54,48 @@ const uploadQuerySchema = z.object({
   category: sourceCategorySchema,
 });
 
+function toVersionMetadata(version: CurriculumVersionSummary) {
+  return {
+    versionNumber: version.versionNumber,
+    status: version.status,
+    staleRevision: version.staleRevision,
+    approvedBy: version.approvedBy,
+    approvedAt: version.approvedAt,
+  };
+}
+
+function toVersionSummary(version: CurriculumVersionSummary) {
+  return {
+    id: version.id,
+    subjectId: version.subjectId,
+    ...toVersionMetadata(version),
+  };
+}
+
 export function makeCurriculumRouter(deps: AppDeps): Router {
   const router = Router();
 
   router.use(requireAuth(deps.env));
   router.use(requireRole("formateur"));
+
+  router.get(
+    "/subjects/:subjectId/versions",
+    validate({ params: subjectParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        await assertSubjectAccess(deps.db, requireSession(req).sub, subjectId);
+        const versions = await listCurriculumVersions(deps.db, subjectId);
+        res
+          .status(200)
+          .json(
+            curriculumVersionListResponseSchema.parse({ versions: versions.map(toVersionSummary) }),
+          );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.get(
     "/subjects/:subjectId/sources",
@@ -62,9 +105,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
         const { subjectId } = req.validated?.params as { subjectId: string };
         await assertSubjectAccess(deps.db, requireSession(req).sub, subjectId);
         const documents = await listSourceDocuments(deps.db, subjectId);
-        res.status(200).json({
-          documents: documents.map((document) => sourceDocumentSchema.parse(document)),
-        });
+        res.status(200).json(sourceDocumentListResponseSchema.parse({ documents }));
       } catch (error) {
         next(error);
       }
@@ -175,8 +216,29 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
               ),
             });
           } catch (error) {
-            if (error instanceof AppError) throw error;
-            throw new AppError(502, "INTERNAL_ERROR", "Le moteur d'extraction est indisponible.");
+            if (error instanceof AppError) {
+              if (error.logContext) {
+                throw new AppError(error.status, error.code, error.message, error.details, {
+                  cause: error.cause,
+                  logContext: { ...error.logContext, documentId: document.id },
+                });
+              }
+              throw error;
+            }
+            throw new AppError(
+              502,
+              "INTERNAL_ERROR",
+              "Le moteur d'extraction est indisponible.",
+              [],
+              {
+                cause: error,
+                logContext: {
+                  parserErrorCategory: "connection_error",
+                  documentId: document.id,
+                  filename: document.originalFilename,
+                },
+              },
+            );
           }
         }
 
@@ -193,9 +255,15 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           extractedDocumentVersions,
         });
         const issues = await listCurriculumIssues(deps.db, draft.id);
-        res
-          .status(201)
-          .json(extractionResponseSchema.parse({ versionId: draft.id, proposal, issues }));
+        const version = await getCurriculumVersion(deps.db, draft.id);
+        res.status(201).json(
+          extractionResponseSchema.parse({
+            versionId: draft.id,
+            proposal,
+            issues,
+            ...(version ? { version: toVersionMetadata(version) } : {}),
+          }),
+        );
       } catch (error) {
         next(error);
       }
@@ -210,11 +278,19 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
         const { versionId } = req.validated?.params as { versionId: string };
         await assertVersionAccess(deps.db, requireSession(req).sub, versionId);
         const proposal = await getCurriculumProposal(deps.db, versionId);
-        if (!proposal) {
+        const version = await getCurriculumVersion(deps.db, versionId);
+        if (!proposal || !version) {
           throw new AppError(404, "NOT_FOUND", "Version de curriculum introuvable.", []);
         }
         const issues = await listCurriculumIssues(deps.db, versionId);
-        res.status(200).json(extractionResponseSchema.parse({ versionId, proposal, issues }));
+        res.status(200).json(
+          extractionResponseSchema.parse({
+            versionId,
+            proposal,
+            issues,
+            version: toVersionMetadata(version),
+          }),
+        );
       } catch (error) {
         next(error);
       }
@@ -237,11 +313,19 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           decidedBy: actorId,
         });
         const proposal = await getCurriculumProposal(deps.db, versionId);
-        if (!proposal) {
+        const version = await getCurriculumVersion(deps.db, versionId);
+        if (!proposal || !version) {
           throw new AppError(404, "NOT_FOUND", "Version de curriculum introuvable.", []);
         }
         const issues = await listCurriculumIssues(deps.db, versionId);
-        res.status(200).json(extractionResponseSchema.parse({ versionId, proposal, issues }));
+        res.status(200).json(
+          extractionResponseSchema.parse({
+            versionId,
+            proposal,
+            issues,
+            version: toVersionMetadata(version),
+          }),
+        );
       } catch (error) {
         next(error);
       }
@@ -262,7 +346,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           decision,
           decidedBy: actorId,
         });
-        res.status(200).json({ issueId, decision });
+        res.status(200).json(issueResolutionResponseSchema.parse({ issueId, decision }));
       } catch (error) {
         next(error);
       }

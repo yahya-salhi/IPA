@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   curriculumProposalSchema,
   type CurriculumIssue,
@@ -167,9 +167,13 @@ async function lockSubjectForUpdate(
   tx: Transaction,
   subjectId: string,
   actorId: string,
-): Promise<void> {
+): Promise<{ plannedHours: number }> {
   const rows = await tx
-    .select({ id: subjects.id, createdBy: subjects.createdBy })
+    .select({
+      id: subjects.id,
+      createdBy: subjects.createdBy,
+      plannedHours: subjects.plannedHours,
+    })
     .from(subjects)
     .where(eq(subjects.id, subjectId))
     .for("update");
@@ -177,6 +181,7 @@ async function lockSubjectForUpdate(
   if (!subject || subject.createdBy !== actorId) {
     throw forbiddenError();
   }
+  return { plannedHours: subject.plannedHours };
 }
 
 async function loadLatestSourceRecords(
@@ -447,6 +452,9 @@ async function persistNormalizedProposal(
       criterion.description.references,
     );
   }
+  if (proposal.approvedTotalsHours) {
+    collectReferences(links, "approvedTotalsHours", proposal.approvedTotalsHours.references);
+  }
   if (links.length > 0) {
     await tx.insert(curriculumSourceLinks).values(
       links.map((link) => ({
@@ -471,11 +479,13 @@ export async function createCurriculumDraft(
   },
 ): Promise<{ id: string; versionNumber: number }> {
   const proposal = curriculumProposalSchema.parse(input.proposal);
-  const report = validateCurriculumProposal(proposal);
   const revisionId = randomUUID();
 
   return db.transaction(async (tx) => {
-    await lockSubjectForUpdate(tx, proposal.subjectId, input.actorId);
+    const subject = await lockSubjectForUpdate(tx, proposal.subjectId, input.actorId);
+    const report = validateCurriculumProposal(proposal, {
+      subjectPlannedHours: subject.plannedHours,
+    });
     const currentSourceSetHash = await computeCurrentSourceSetHash(tx, proposal.subjectId);
     const sourceSetHash = input.sourceSetHash ?? currentSourceSetHash;
     const sourceMismatch =
@@ -584,6 +594,37 @@ export async function getCurriculumVersion(
     ...version,
     approvedAt: version.approvedAt?.toISOString() ?? null,
   };
+}
+
+/** Lists persisted curriculum versions for a subject, newest first. */
+export async function listCurriculumVersions(
+  db: Db,
+  subjectId: string,
+): Promise<CurriculumVersionSummary[]> {
+  const rows = await db
+    .select({
+      id: curriculumVersions.id,
+      subjectId: curriculumVersions.subjectId,
+      versionNumber: curriculumVersions.versionNumber,
+      status: curriculumVersions.status,
+      sourceSetHash: curriculumVersions.sourceSetHash,
+      revisionId: curriculumVersions.revisionId,
+      validatedRevisionId: curriculumVersions.validatedRevisionId,
+      staleRevision: curriculumVersions.staleRevision,
+      approvedBy: curriculumVersions.approvedBy,
+      approvedAt: curriculumVersions.approvedAt,
+    })
+    .from(curriculumVersions)
+    .where(eq(curriculumVersions.subjectId, subjectId))
+    .orderBy(
+      desc(curriculumVersions.versionNumber),
+      desc(curriculumVersions.createdAt),
+      desc(curriculumVersions.id),
+    );
+  return rows.map((version) => ({
+    ...version,
+    approvedAt: version.approvedAt?.toISOString() ?? null,
+  }));
 }
 
 function issueFromRow(row: typeof curriculumIssues.$inferSelect): CurriculumIssue {
@@ -769,7 +810,7 @@ export async function approveCurriculumVersion(
   const subjectId = await assertVersionAccess(db, input.actorId, input.versionId);
 
   const result = await db.transaction(async (tx): Promise<ApprovalResult> => {
-    await lockSubjectForUpdate(tx, subjectId, input.actorId);
+    const subject = await lockSubjectForUpdate(tx, subjectId, input.actorId);
     const versionRows = await tx
       .select()
       .from(curriculumVersions)
@@ -862,7 +903,9 @@ export async function approveCurriculumVersion(
       );
     }
 
-    const recomputed = validateCurriculumProposal(parsedSnapshot.data);
+    const recomputed = validateCurriculumProposal(parsedSnapshot.data, {
+      subjectPlannedHours: subject.plannedHours,
+    });
     const blockingIssues = collectApprovalBlockers(recomputed.issues, currentIssues);
     if (blockingIssues.length > 0) {
       return reject(
@@ -970,7 +1013,21 @@ function setFieldValue(
 
   const parent = current as Record<string, unknown>;
   const isRootApprovedTotals = current === target && last === "approvedTotalsHours";
-  if (!isRootApprovedTotals && (!Object.hasOwn(parent, last) || parent[last] === undefined)) {
+  if (isRootApprovedTotals && parent[last] === undefined) {
+    const conflict = target.conflicts.find((item) => item.fieldPath === "approvedTotalsHours");
+    const numericValue = typeof value === "number" ? value : Number.NaN;
+    const matching =
+      conflict?.values.filter((candidate) => Number(candidate.value) === numericValue) ?? [];
+    if (matching.length === 0) {
+      throw invalidCorrectionPathError(fieldPath);
+    }
+    target.approvedTotalsHours = {
+      value: numericValue,
+      references: matching.map((candidate) => candidate.reference),
+    };
+    return;
+  }
+  if (!Object.hasOwn(parent, last) || parent[last] === undefined) {
     throw invalidCorrectionPathError(fieldPath);
   }
   const field = parent[last];
@@ -1017,7 +1074,7 @@ export async function recordCurriculumCorrection(
   const subjectId = await assertVersionAccess(db, input.decidedBy, input.versionId);
 
   await db.transaction(async (tx) => {
-    await lockSubjectForUpdate(tx, subjectId, input.decidedBy);
+    const subject = await lockSubjectForUpdate(tx, subjectId, input.decidedBy);
     const versionRows = await tx
       .select()
       .from(curriculumVersions)
@@ -1065,7 +1122,14 @@ export async function recordCurriculumCorrection(
           isNull(curriculumIssues.supersededAt),
         ),
       );
-    const report = validateCurriculumProposal(corrected);
+    const report = validateCurriculumProposal(corrected, {
+      subjectPlannedHours: subject.plannedHours,
+    });
+    const previousResolutions = new Map(
+      currentIssues
+        .filter((row) => RESOLVABLE_ISSUE_CODES.has(row.code) && row.resolution !== null)
+        .map((row) => [`${row.code}:${row.fieldPath}`, row.resolution] as const),
+    );
     const carried = currentIssues
       .filter((row) => EXTRACTION_ISSUE_CODES.has(row.code))
       .map((row) => ({
@@ -1128,18 +1192,24 @@ export async function recordCurriculumCorrection(
     const newIssues = [...report.issues, ...carried];
     if (newIssues.length > 0) {
       await tx.insert(curriculumIssues).values(
-        newIssues.map((issue) => ({
-          curriculumVersionId: version.id,
-          revisionId: rotated.revisionId,
-          code: issue.code,
-          severity: issue.severity,
-          fieldPath: issue.fieldPath,
-          message: issue.message,
-          references: issue.references,
-          competingReferences: issue.competingReferences,
-          conflictValues: conflictValues.get(issue.fieldPath) ?? [],
-          ...("resolution" in issue ? { resolution: issue.resolution } : {}),
-        })),
+        newIssues.map((issue) => {
+          const resolution =
+            "resolution" in issue
+              ? issue.resolution
+              : previousResolutions.get(`${issue.code}:${issue.fieldPath}`);
+          return {
+            curriculumVersionId: version.id,
+            revisionId: rotated.revisionId,
+            code: issue.code,
+            severity: issue.severity,
+            fieldPath: issue.fieldPath,
+            message: issue.message,
+            references: issue.references,
+            competingReferences: issue.competingReferences,
+            conflictValues: conflictValues.get(issue.fieldPath) ?? [],
+            ...(resolution ? { resolution } : {}),
+          };
+        }),
       );
     }
     await tx.insert(auditEvents).values({

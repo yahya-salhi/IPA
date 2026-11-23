@@ -40,9 +40,14 @@ const referencedMinutesSchema = z.object({
   value: z.number().int().nonnegative("La durée ne peut pas être négative."),
   references: z.array(provenanceReferenceSchema),
 });
+const referencedPositiveHoursSchema = z.object({
+  value: z.number().positive("La durée totale officielle doit être strictement positive."),
+  references: z.array(provenanceReferenceSchema),
+});
 export type ReferencedText = z.infer<typeof referencedTextSchema>;
 export type ReferencedHours = z.infer<typeof referencedHoursSchema>;
 export type ReferencedMinutes = z.infer<typeof referencedMinutesSchema>;
+export type ReferencedPositiveHours = z.infer<typeof referencedPositiveHoursSchema>;
 
 export const moduleProposalSchema = z.object({
   code: referencedTextSchema,
@@ -93,7 +98,7 @@ export const curriculumProposalSchema = z.object({
   evaluationCriteria: z.array(evaluationCriterionProposalSchema),
   conflicts: z.array(extractedConflictSchema),
   unmappedLocations: z.array(z.string()).default([]),
-  approvedTotalsHours: z.number().int().positive().optional(),
+  approvedTotalsHours: referencedPositiveHoursSchema.optional(),
 });
 export type CurriculumProposal = z.infer<typeof curriculumProposalSchema>;
 export type ExtractedConflict = z.infer<typeof extractedConflictSchema>;
@@ -132,10 +137,38 @@ export const curriculumApprovalRequestSchema = z.object({
 });
 export type CurriculumApprovalRequest = z.infer<typeof curriculumApprovalRequestSchema>;
 
+export const CURRICULUM_VERSION_STATUSES = ["draft", "approved", "superseded"] as const;
+export const curriculumVersionStatusSchema = z.enum(CURRICULUM_VERSION_STATUSES);
+export type CurriculumVersionStatus = z.infer<typeof curriculumVersionStatusSchema>;
+
+export const curriculumVersionMetadataSchema = z.object({
+  versionNumber: z.number().int().positive(),
+  status: curriculumVersionStatusSchema,
+  staleRevision: z.boolean(),
+  approvedBy: z.uuid().nullable(),
+  approvedAt: z.iso.datetime().nullable(),
+});
+export type CurriculumVersionMetadata = z.infer<typeof curriculumVersionMetadataSchema>;
+
+export const curriculumVersionSummarySchema = curriculumVersionMetadataSchema.extend({
+  id: z.uuid(),
+  subjectId: z.uuid(),
+});
+export type CurriculumVersionSummaryDto = z.infer<typeof curriculumVersionSummarySchema>;
+
+export const curriculumVersionListResponseSchema = z.object({
+  versions: z.array(curriculumVersionSummarySchema),
+});
+
+export const sourceDocumentListResponseSchema = z.object({
+  documents: z.array(sourceDocumentSchema),
+});
+
 export const extractionResponseSchema = z.object({
   versionId: z.uuid(),
   proposal: curriculumProposalSchema,
   issues: z.array(curriculumIssueSchema),
+  version: curriculumVersionMetadataSchema.optional(),
 });
 export type ExtractionResponse = z.infer<typeof extractionResponseSchema>;
 
@@ -156,6 +189,11 @@ export const issueResolutionRequestSchema = z.object({
   decision: z.string().trim().min(1, "La décision de résolution est obligatoire."),
 });
 
+export const issueResolutionResponseSchema = z.object({
+  issueId: z.uuid(),
+  decision: z.string().min(1),
+});
+
 /** French issue copy lives here so the API and the Studio show the same wording. */
 export const CURRICULUM_ISSUE_MESSAGES = {
   missing_reference:
@@ -165,6 +203,8 @@ export const CURRICULUM_ISSUE_MESSAGES = {
     "La somme des durées des séquences ne correspond pas à la durée prévue du module.",
   total_hours_mismatch:
     "La somme des durées des modules ne correspond pas au total officiel approuvé.",
+  subject_hours_discrepancy:
+    "La durée totale officielle extraite diffère de la durée prévue saisie sur la matière.",
   sequence_outside_module: "Cette séquence ne rattache à aucun module connu.",
   duplicate_competency_code: "Ce code de compétence apparaît plusieurs fois.",
   untraceable_competency_code:

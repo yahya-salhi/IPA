@@ -67,6 +67,7 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
   const conflicts: ExtractedConflict[] = [];
   const candidates = new Map<string, ConflictCandidate[]>();
   const unmappedLocations: string[] = [];
+  const totalHourCandidates: Array<{ value: number; reference: ProvenanceReference }> = [];
   let currentModuleCode: ValuedReference | undefined;
   let currentSequenceTitle: ValuedReference | undefined;
 
@@ -125,9 +126,18 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
           text,
         );
         const criterion = /^crit[èe]re\s*:?\s*([A-Z0-9][A-Z0-9._-]*)\s*(.*)$/i.exec(text);
+        const totalDuration =
+          /^(?:(?:dur[ée]e|volume\s+horaire|masse\s+horaire)\s+(?:totale?|globale?|du\s+programme|officielle?)|total(?:\s+(?:horaire|heures?|du\s+programme))?)\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:h|heures?)?$/i.exec(
+            text,
+          );
         const duration = /^dur[ée]e\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:h|heures?)?/i.exec(text);
 
-        if (module) {
+        if (totalDuration) {
+          const value = Number(totalDuration[1]?.replace(",", ".") ?? 0);
+          if (Number.isFinite(value) && value > 0) {
+            totalHourCandidates.push({ value, reference });
+          }
+        } else if (module) {
           const moduleLabel = text;
           currentModuleCode = textValue(moduleLabel, reference);
           const hours = /(\d+(?:[.,]\d+)?)\s*(?:h|heures?)/i.exec(text);
@@ -232,6 +242,31 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
     });
   }
 
+  let approvedTotalsHours: CurriculumProposal["approvedTotalsHours"];
+  if (totalHourCandidates.length > 0) {
+    const distinctTotals = new Map<number, { value: number; reference: ProvenanceReference }>();
+    for (const candidate of totalHourCandidates) {
+      if (!distinctTotals.has(candidate.value)) {
+        distinctTotals.set(candidate.value, candidate);
+      }
+    }
+    if (distinctTotals.size === 1) {
+      const agreedValue = totalHourCandidates[0]!.value;
+      approvedTotalsHours = {
+        value: agreedValue,
+        references: totalHourCandidates.map((candidate) => candidate.reference),
+      };
+    } else {
+      conflicts.push({
+        fieldPath: "approvedTotalsHours",
+        values: [...distinctTotals.values()].map((candidate) => ({
+          value: String(candidate.value),
+          reference: candidate.reference,
+        })),
+      });
+    }
+  }
+
   return {
     proposal: {
       subjectId: input.subjectId,
@@ -241,6 +276,7 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
       evaluationCriteria: criteria,
       conflicts,
       unmappedLocations,
+      ...(approvedTotalsHours ? { approvedTotalsHours } : {}),
     },
     warnings,
   };

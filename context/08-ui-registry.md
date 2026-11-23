@@ -126,23 +126,23 @@ The mockups are **layout & structure references only**. Colors, typography, stat
   - *Mes formations (5 cols):* multi-segment SVG donut on r=40 ring — 78 % cobalt / 14 % purple / 8 % amber arcs with gaps, center « 78 % Progression moyenne », matching 3-dot legend with bold percentages.
   - *Excellence pédagogique* — compact image card (`card-excellence-pedagogique.png`, 280×140) displayed in an `aspect-[2/1]` box with `object-contain` so the trophy and caption remain fully visible; **stacked under Mon calendrier** in the calendar's column per the mockup. The desktop layout gives that right rail two rows; the bottom row is a 7/5 split: Activité récente | Mes formations.
 
-### CurriculumStudioPage — curriculum review workspace
+### CurriculumStudioPage — wired 4-step curriculum review workspace
 
-- **File:** `apps/web/src/features/curriculum/CurriculumStudioPage.tsx` (updated 2026-11-16 to unified mockups layout)
-- **Role:** four-step curriculum workflow with dual workspace modes (Module overview & Sequence detail editor).
-- **Subheader:** Back button, title *"Curriculum Studio — {Subject}"*, official source pill (`PDM • Version 2026 • 300 h`), validation status pill, and history action.
-- **Wizard stepper:** 4 numbered steps (Importer, Analyser, Réviser, Approuver) with connecting lines and active status indicators.
-- **Review grid (12 cols):**
-  - *Plan du curriculum (3 cols):* collapsible tree of modules & sequences with active sequence highlighting, hours, status dots, and `+ Ajouter un module` button.
-  - *Workspace tabs (6 cols):* Édition (rich sequence editor with toolbar, objectives checklist, duration card, and method selector), Informations (module banner, objectives, competency badges, description, methods), Compétences, Séances, Ressources, Validation.
-  - *Right rail (3 cols):* Résumé du programme, État du curriculum, and action buttons (Générer les séances, Exporter en PDF, Voir l'historique).
-- **Bottom sections:**
-  - *Aperçu des séances du module:* grid of sequence cards with status pills (Prête / En attente) and `+ Ajouter une séance` dashed card.
-  - *Sticky action bar:* Aperçu, Générer le contenu IA, Enregistrer le brouillon, and Soumettre pour validation.
+- **Files:** `apps/web/src/features/curriculum/CurriculumStudioPage.tsx`, `SourceUploadStep.tsx`, `ExtractionStep.tsx`, `CurriculumReviewStep.tsx`, `ApprovalStep.tsx`, `HoursReconciliationCard.tsx`, `CurriculumIssuesPanel.tsx`, `InlineCorrectionField.tsx`, `ProvenanceBadge.tsx`, `curriculum-api.ts`, `curriculum-keys.ts`, `curriculum-view-model.ts` (rewritten 2026-11-23 from placeholder mock data to real Ticket 04 endpoints + `GET /api/curriculum/subjects/:subjectId/versions`, **0** ESLint errors).
+- **Role:** server-persisted 4-step curriculum workflow (Importer → Analyser → Réviser → Approuver) separated strictly from Ticket 05 Instructor Enrichment; reload-persistent via `GET /subjects/:subjectId/versions` and `?versionId=` URL param (no `sessionStorage`).
+- **Header & version selector:** breadcrumb `Accueil › Matières › Studio Curriculum — {code}`, back link to `/formateur/subjects`, subject selector (when opened at `/formateur/curriculum`), version history `<select>` (`vN · Brouillon / Approuvée / Remplacée`), server `<VersionStatusBadge />` (`draft` neutral, `staleRevision` yellow warning, `approved` cobalt-light, `superseded` muted).
+- **Wizard stepper:** 4 numbered steps (`bg-primary-cobalt text-white` active, `bg-primary-cobalt-light border-primary-cobalt-border text-primary-cobalt` passed, `bg-surface-secondary border-border text-text-muted` upcoming); steps 3–4 disabled until an extracted version exists.
+- **Step 1 (`SourceUploadStep`):** 3 category cards (`pdm`, `guide_pedagogique`, `guide_evaluation`), raw binary upload/replacement (`apiUpload`), file size + short SHA-256 + `vN (historique conservé)`, draft-staleness notice and `status-red-*` API error banner.
+- **Step 2 (`ExtractionStep`):** synchronous `POST /extract` trigger with `role="status"` progress, `413 PAGE_COUNT_EXCEEDED` / `502` error banner, dashed Nebula Purple container (`border-dashed border-synthesis-purple-border bg-synthesis-purple-light/40` + `[Proposition extraite — À valider]`) settling to solid `border-border bg-surface` on approval.
+- **Step 3 (`CurriculumReviewStep`, 12-col grid 3 / 6 / 3):**
+  - *Left rail (`Plan extrait`, 3 cols):* collapsible `modules` → `sequences` tree (+ `Séquences hors module` if orphaned) with real hours and blocker/cobalt dots.
+  - *Center workspace (6 cols, 4 tabs):* `Structure` (inline allowlisted `PATCH /corrections` via `InlineCorrectionField` beside `ProvenanceBadges`, strict D-15 `approvedTotalsHours` handling blocking manual invention when absent and offering candidate buttons on conflict), `Compétences` (`OriginBadge` separating `Officielle` vs `Définie par le Formateur (non officielle)` + evaluation criteria), `Signalements` (`CurriculumIssuesPanel`: open `status-red-*` blockers with conflict resolution forms vs lock notice on deterministic failures + `status-yellow-*` non-blocking warnings), `Sources`.
+  - *Right rail (3 cols):* `<HoursReconciliationCard />` (Signature Dual-Duration Reconciliation Ledger separating **Total officiel** with `ProvenanceBadges` vs **Somme des modules** with blocking `total_hours_mismatch` vs **Durée prévue sur la matière** labeled `Prévision Formateur — non officielle` with non-blocking `subject_hours_discrepancy` warning), version status card, and Spec4 §3.5 official-vs-enrichment boundary card.
+- **Step 4 (`ApprovalStep`):** pre-approval blocker/warning audit list, optional note textarea, cobalt approve CTA disabled whenever `!canApproveVersion(version, issues)` (no override), and solid immutable confirmation card once approved.
 
 ### SubjectListPage — table + status badge
 
-- **File:** `apps/web/src/features/subjects/SubjectListPage.tsx` (built in `c5f24cd`)
+- **File:** `apps/web/src/features/subjects/SubjectListPage.tsx` (built in `c5f24cd`; updated 2026-11-23 with `Studio Curriculum` soft cobalt action link `border-primary-cobalt-border bg-primary-cobalt-light text-primary-cobalt` to `/formateur/subjects/:subjectId/curriculum`).
 - **Role:** breadcrumb « Accueil › Matières » + subjects table (code, name, audience, planned hours, status, updatedAt) with Modifier / Archiver–Réactiver actions, empty state, error card with retry.
 - **Table wrapper:** `mt-6 overflow-x-auto rounded-lg border border-border bg-surface shadow-sm`; header row `border-b border-border bg-surface-secondary` with `px-4 py-3 text-xs font-medium text-text-secondary` cells; body rows `border-b border-border-light last:border-b-0`; code cell `px-4 py-3 font-mono text-xs text-text-primary`.
 - **StatusBadge (neutral — 07 §11):** `inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium` with `border-border bg-surface-secondary text-text-secondary` (Active) / `border-border-light bg-surface-secondary text-text-muted` (Archivée). No status colors — reserved for the support board.

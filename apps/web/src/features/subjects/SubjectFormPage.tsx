@@ -198,6 +198,10 @@ export function SubjectFormPage() {
               {...register("plannedHours", { valueAsNumber: true })}
               className={inputClasses}
             />
+            <p className="mt-1 text-xs text-text-muted">
+              Durée prévisionnelle saisie par le Formateur — distincte du total officiel extrait du
+              PDM.
+            </p>
             {errors.plannedHours ? (
               <p className={errorTextClasses}>{errors.plannedHours.message}</p>
             ) : null}

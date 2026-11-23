@@ -242,7 +242,7 @@ Plain-language explanations and analogies are allowed when clearly identified as
 
 ## 3.4 Curriculum validation rules
 
-- Module and sequence durations must reconcile with approved totals.
+- Module and sequence durations must reconcile with approved totals (`D-15`): an official programme total (`approvedTotalsHours`) exists only when explicitly stated or reliably extracted from an official source document with stored provenance (never copied from Formateur-entered `subjects.planned_hours`). Disagreements between official sources raise an unresolved conflict without selecting a value; absence of an official total leaves `approvedTotalsHours` absent without blocking approval on its own; any discrepancy between an available official total and `subjects.planned_hours` is flagged separately as a non-blocking warning; when both the official total and module hours are present and differ, approval is deterministically blocked.
 - Competency codes must be traceable to a source or explicitly marked as instructor-defined.
 - A session must belong to a valid module/sequence.
 - The cohort-subject assignment must reference a curriculum version for the same subject.
@@ -1757,6 +1757,7 @@ This section is intentionally explicit. Earlier documents contain different deci
 | D-12 | Enrichment lifecycle | Not specified | Not specified | `draft → in_review → approved \| rejected`, Formateur-owned, explicit `enrichment_approved` / `enrichment_rejected` events on the amendment record; no new role | Adopt |
 | D-13 | Enrichment version compatibility | Not specified | New version applies to future sessions by default | Pin enrichment to its creation version; explicit compatibility confirmation before reuse in later versions | Adopt |
 | D-14 | Retrieval of enrichment | Official and instructor sources distinguishable | Official preferred for official claims | Index approved enrichment with mandatory provenance; official claims only from official-origin chunks; indexing does not grant official status | Adopt |
+| D-15 | Approved total hours source of truth | `subjects.planned_hours` vs official programme total unstated | Reconcile with approved totals without defining origin | `approvedTotalsHours` is populated only from explicit official source documents with stored provenance (never copied from `subjects.planned_hours`). Disagreement across official sources creates a documented unresolved conflict; absence leaves `approvedTotalsHours` absent (non-blocking); mismatch with `subjects.planned_hours` emits a separate non-blocking discrepancy warning; mismatch against module-hour sums is deterministic and blocking when present | Adopt |
 
 ### 18.1 Decisions that must be confirmed before implementation
 
@@ -1770,7 +1771,7 @@ This section is intentionally explicit. Earlier documents contain different deci
 
 Use the recommended v3 treatment in the table. In particular, do not activate learner-facing AI or cloud inference merely because a feature has been described in this specification.
 
-D-11–D-14 extend the content model rather than resolving a prior-spec conflict; adopted 2026-11-18 during Phase 2 planning and binding like the other rows.
+D-11–D-15 extend the content model and curriculum validation rules rather than resolving a prior-spec conflict; D-11–D-14 adopted 2026-11-18 and D-15 adopted 2026-11-23, binding like the other rows.
 
 ---
 

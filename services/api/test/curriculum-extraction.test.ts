@@ -1,7 +1,10 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import request from "supertest";
@@ -13,6 +16,7 @@ import type {
   SourceDocument,
 } from "@ipa/contracts";
 import {
+  curriculumVersionListResponseSchema,
   extractionResponseSchema,
   errorEnvelopeSchema,
   sourceDocumentSchema,
@@ -26,6 +30,7 @@ import {
   subjects,
 } from "../src/db/schema.js";
 import type { SourceParser } from "../src/ports/source-parser.js";
+import { createHttpSourceParser } from "../src/services/ai-engine-parser.js";
 import { apiEnv, createTestDb, createTestUser, login } from "./fixtures.js";
 
 const PDF = Buffer.from("%PDF-1.4\n% contenu\n%%EOF\n", "utf8");
@@ -605,6 +610,12 @@ describe("curriculum extraction and review API", () => {
     const deniedListSources = await request(app)
       .get(sourceUrl(otherSubject.id))
       .set("Cookie", cookie);
+    const deniedListVersions = await request(app)
+      .get(`/api/curriculum/subjects/${otherSubject.id}/versions`)
+      .set("Cookie", cookie);
+    const deniedMissingVersions = await request(app)
+      .get(`/api/curriculum/subjects/${randomUUID()}/versions`)
+      .set("Cookie", cookie);
     const deniedUpload = await request(app)
       .post(sourceUrl(otherSubject.id))
       .set("Cookie", cookie)
@@ -642,6 +653,8 @@ describe("curriculum extraction and review API", () => {
 
     for (const denied of [
       deniedListSources,
+      deniedListVersions,
+      deniedMissingVersions,
       deniedUpload,
       deniedExtract,
       deniedRead,
@@ -674,5 +687,314 @@ describe("curriculum extraction and review API", () => {
       .get(`/api/curriculum/versions/${detail.versionId}`)
       .set("Cookie", otherCookie);
     expect(allowed.status).toBe(200);
+  });
+
+  it("extrait approvedTotalsHours avec provenance, bloque un écart des modules et avertit si différent de subjects.planned_hours", async () => {
+    parser = onlyPdm([
+      {
+        kind: "text",
+        text: "Durée totale : 100 heures",
+        location: "page 1",
+        heading_path: [],
+        table: null,
+      },
+      {
+        kind: "text",
+        text: "Module 1 Maintenance",
+        location: "page 2",
+        heading_path: [],
+        table: null,
+      },
+      { kind: "text", text: "Durée 80 heures", location: "page 2", heading_path: [], table: null },
+    ]);
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+    const result = await extract();
+
+    expect(result.proposal.approvedTotalsHours).toEqual({
+      value: 100,
+      references: [
+        {
+          documentId: currentDocument.id,
+          documentVersionId: currentDocument.versionId,
+          location: "page 1",
+        },
+      ],
+    });
+    expect(result.issues.some((issue) => issue.code === "total_hours_mismatch")).toBe(true);
+    expect(
+      result.issues.some(
+        (issue) => issue.code === "subject_hours_discrepancy" && issue.severity === "warning",
+      ),
+    ).toBe(true);
+
+    const blockedApproval = await request(app)
+      .post(`/api/curriculum/versions/${result.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({});
+    expect(blockedApproval.status).toBe(409);
+
+    const fixModule = await request(app)
+      .patch(`/api/curriculum/versions/${result.versionId}/corrections`)
+      .set("Cookie", cookie)
+      .send({ fieldPath: "modules[0].plannedHours", value: 100 });
+    expect(fixModule.status).toBe(200);
+    const fixedBody = extractionResponseSchema.parse(fixModule.body);
+    expect(fixedBody.issues.some((issue) => issue.code === "total_hours_mismatch")).toBe(false);
+    expect(
+      fixedBody.issues.some(
+        (issue) => issue.code === "subject_hours_discrepancy" && issue.severity === "warning",
+      ),
+    ).toBe(true);
+
+    // Sans total officiel extrait, subjects.planned_hours (300) n'est jamais copié ni bloquant.
+    parser = onlyPdm([
+      {
+        kind: "text",
+        text: "Module 1 Maintenance",
+        location: "page 1",
+        heading_path: [],
+        table: null,
+      },
+      { kind: "text", text: "Durée 0 heures", location: "page 1", heading_path: [], table: null },
+    ]);
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+    const noTotalResult = await extract();
+    expect(noTotalResult.proposal.approvedTotalsHours).toBeUndefined();
+    expect(
+      noTotalResult.issues.some(
+        (issue) =>
+          issue.code === "total_hours_mismatch" || issue.code === "subject_hours_discrepancy",
+      ),
+    ).toBe(false);
+
+    const approved = await request(app)
+      .post(`/api/curriculum/versions/${noTotalResult.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({});
+    expect(approved.status).toBe(200);
+    expect(approved.body.status).toBe("approved");
+  });
+
+  it("liste les versions avec ordre déterministe, métadonnées cohérentes et sans fuite interne", async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const createdSubject = await db
+      .insert(subjects)
+      .values({
+        code: `VERS-${suffix.toUpperCase()}`,
+        name: "Historique versions",
+        targetAudience: "Apprenants",
+        plannedHours: 100,
+        createdBy: (
+          await db
+            .select({ createdBy: subjects.createdBy })
+            .from(subjects)
+            .where(eq(subjects.id, subjectId))
+        )[0]!.createdBy,
+      })
+      .returning({ id: subjects.id });
+    const isoSubjectId = createdSubject[0]!.id;
+
+    parser = onlyPdm([
+      {
+        kind: "text",
+        text: "Module 1 Maintenance",
+        location: "page 1",
+        heading_path: [],
+        table: null,
+      },
+      { kind: "text", text: "Durée 0 heures", location: "page 1", heading_path: [], table: null },
+    ]);
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+
+    // Historique vide avant toute extraction.
+    const emptyRes = await request(app)
+      .get(`/api/curriculum/subjects/${isoSubjectId}/versions`)
+      .set("Cookie", cookie);
+    expect(emptyRes.status).toBe(200);
+    expect(curriculumVersionListResponseSchema.parse(emptyRes.body)).toEqual({ versions: [] });
+
+    // Téléversement des 3 catégories officielles.
+    const uploadedDocs: SourceDocument[] = [];
+    for (const category of ["pdm", "guide_pedagogique", "guide_evaluation"] as const) {
+      const filename = category === "pdm" ? "PDM.pdf" : `${category}.pdf`;
+      const up = await request(app)
+        .post(sourceUrl(isoSubjectId))
+        .set("Cookie", cookie)
+        .set("Content-Type", "application/pdf")
+        .query({ filename, category })
+        .send(PDF);
+      expect(up.status).toBe(201);
+      uploadedDocs.push(sourceDocumentSchema.parse(up.body));
+    }
+
+    // Extraction v1 -> métadonnées draft, non obsolète.
+    const extractV1 = await request(app)
+      .post(extractUrl(isoSubjectId))
+      .set("Cookie", cookie)
+      .send();
+    expect(extractV1.status).toBe(201);
+    const v1Body = extractionResponseSchema.parse(extractV1.body);
+    expect(v1Body.version).toEqual({
+      versionNumber: 1,
+      status: "draft",
+      staleRevision: false,
+      approvedBy: null,
+      approvedAt: null,
+    });
+    expect(Object.keys(extractV1.body.version)).toEqual([
+      "versionNumber",
+      "status",
+      "staleRevision",
+      "approvedBy",
+      "approvedAt",
+    ]);
+
+    // GET et PATCH renvoient exactement les mêmes métadonnées sans exposer de champs internes.
+    const getV1 = await request(app)
+      .get(`/api/curriculum/versions/${v1Body.versionId}`)
+      .set("Cookie", cookie);
+    expect(getV1.status).toBe(200);
+    expect(extractionResponseSchema.parse(getV1.body).version).toEqual(v1Body.version);
+    expect(Object.keys(getV1.body)).not.toContain("revisionId");
+
+    const patchV1 = await request(app)
+      .patch(`/api/curriculum/versions/${v1Body.versionId}/corrections`)
+      .set("Cookie", cookie)
+      .send({ fieldPath: "modules[0].title", value: "Module 1 Revu" });
+    expect(patchV1.status).toBe(200);
+    expect(extractionResponseSchema.parse(patchV1.body).version).toEqual(v1Body.version);
+
+    // Remplacement de source -> v1 immédiatement marquée staleRevision: true dans GET versions & version detail.
+    const replaceRes = await request(app)
+      .post(`/api/curriculum/sources/${uploadedDocs[0]!.id}/replace`)
+      .set("Cookie", cookie)
+      .set("Content-Type", "application/pdf")
+      .query({ filename: "PDM-v2.pdf", category: "pdm" })
+      .send(PDF_V2);
+    expect(replaceRes.status).toBe(201);
+
+    const staleDetail = await request(app)
+      .get(`/api/curriculum/versions/${v1Body.versionId}`)
+      .set("Cookie", cookie);
+    expect(staleDetail.status).toBe(200);
+    expect(extractionResponseSchema.parse(staleDetail.body).version?.staleRevision).toBe(true);
+
+    // v2 extraite puis approuvée ; v1 marquée superseded pour vérifier l'ordre et tous les statuts.
+    const extractV2 = await request(app)
+      .post(extractUrl(isoSubjectId))
+      .set("Cookie", cookie)
+      .send();
+    expect(extractV2.status).toBe(201);
+    const v2Body = extractionResponseSchema.parse(extractV2.body);
+    expect(v2Body.version?.versionNumber).toBe(2);
+
+    const approveV2 = await request(app)
+      .post(`/api/curriculum/versions/${v2Body.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({});
+    expect(approveV2.status).toBe(200);
+
+    await db
+      .update(curriculumVersions)
+      .set({ status: "superseded" })
+      .where(eq(curriculumVersions.id, v1Body.versionId));
+
+    const extractV3 = await request(app)
+      .post(extractUrl(isoSubjectId))
+      .set("Cookie", cookie)
+      .send();
+    expect(extractV3.status).toBe(201);
+    const v3Body = extractionResponseSchema.parse(extractV3.body);
+
+    const listRes = await request(app)
+      .get(`/api/curriculum/subjects/${isoSubjectId}/versions`)
+      .set("Cookie", cookie);
+    expect(listRes.status).toBe(200);
+    const listed = curriculumVersionListResponseSchema.parse(listRes.body);
+    expect(listed.versions.map((v) => [v.versionNumber, v.status, v.staleRevision])).toEqual([
+      [3, "draft", false],
+      [2, "approved", false],
+      [1, "superseded", true],
+    ]);
+    expect(listed.versions[1]?.approvedBy).toBeTruthy();
+    expect(listed.versions[1]?.approvedAt).toBeTruthy();
+    expect(listed.versions[0]?.approvedBy).toBeNull();
+    expect(listed.versions[0]?.approvedAt).toBeNull();
+
+    // Aucun champ interne (revisionId, validatedRevisionId, sourceSetHash, proposalJson) exposé.
+    for (const rawItem of listRes.body.versions as Record<string, unknown>[]) {
+      expect(Object.keys(rawItem).sort()).toEqual([
+        "approvedAt",
+        "approvedBy",
+        "id",
+        "staleRevision",
+        "status",
+        "subjectId",
+        "versionNumber",
+      ]);
+    }
+    expect(v3Body.version?.versionNumber).toBe(3);
+  });
+
+  it("journalise la panne réelle du moteur une seule fois sans fuite vers la réponse frontend", async () => {
+    const server = http.createServer((_req, res) => res.end());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+
+    const logChunks: string[] = [];
+    const logStream = new Writable({
+      write(chunk, _encoding, callback) {
+        logChunks.push(chunk.toString("utf8"));
+        callback();
+      },
+    });
+    const observedApp = createApp({
+      env: { ...apiEnv, MAX_UPLOAD_BYTES: 1024, STORAGE_ROOT: storageRoot },
+      db,
+      logger: pino({ level: "info" }, logStream),
+      parser: createHttpSourceParser(`http://127.0.0.1:${port}`, 2000),
+    });
+
+    const localCookie = await login(observedApp, formateurUsername, formateurPassword);
+    const response = await request(observedApp)
+      .post(extractUrl(subjectId))
+      .set("Cookie", localCookie)
+      .send();
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Le moteur d'extraction est indisponible.",
+        request_id: expect.any(String),
+        details: [],
+      },
+    });
+    const publicJson = JSON.stringify(response.body);
+    expect(publicJson).not.toContain("ECONNREFUSED");
+    expect(publicJson).not.toContain("connection_error");
+    expect(publicJson).not.toContain(String(port));
+
+    const records = logChunks
+      .join("")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const errorLogs = records.filter(
+      (entry) => entry.level === 50 && entry.request_id === response.body.error.request_id,
+    );
+    expect(errorLogs).toHaveLength(1);
+    expect(errorLogs[0]?.parserErrorCategory).toBe("connection_error");
+    expect(errorLogs[0]?.filename).toBeTruthy();
+    expect(errorLogs[0]?.documentId).toBeTruthy();
+    expect(JSON.stringify(errorLogs[0])).toContain("ECONNREFUSED");
+    expect(JSON.stringify(errorLogs[0])).not.toContain("%PDF-1.4");
   });
 });

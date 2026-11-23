@@ -177,8 +177,14 @@ export function SubjectListPage() {
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-2">
                       <Link
+                        to={`/formateur/subjects/${subject.id}/curriculum`}
+                        className="inline-flex h-8 items-center rounded-md border border-primary-cobalt-border bg-primary-cobalt-light px-3 text-xs font-medium text-primary-cobalt transition-colors hover:bg-surface-secondary"
+                      >
+                        Studio Curriculum
+                      </Link>
+                      <Link
                         to={`/formateur/subjects/${subject.id}/edit`}
-                        className="h-8 rounded-md border border-border bg-white px-3 text-xs font-medium text-text-primary transition-colors hover:bg-surface-secondary"
+                        className="inline-flex h-8 items-center rounded-md border border-border bg-white px-3 text-xs font-medium text-text-primary transition-colors hover:bg-surface-secondary"
                       >
                         Modifier
                       </Link>

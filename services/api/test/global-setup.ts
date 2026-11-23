@@ -12,7 +12,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     // container not present - fine
   }
   execSync(
-    `docker run --rm -d --name ${CONTAINER_NAME} -e POSTGRES_USER=ipa -e POSTGRES_PASSWORD=ipa -e POSTGRES_DB=ipa_test -p 55432:5432 postgres:17-alpine`,
+    `docker run --rm -d --name ${CONTAINER_NAME} -e POSTGRES_USER=ipa -e POSTGRES_PASSWORD=ipa -e POSTGRES_DB=ipa_test -p 127.0.0.1:55432:5432 postgres:17-alpine`,
   );
 
   const client = postgres(TEST_DATABASE_URL, { max: 1 });

@@ -134,4 +134,88 @@ describe("buildCurriculumProposal", () => {
       }),
     ]);
   });
+
+  it("extrait le total officiel avec provenance lorsqu'il est indiqué dans les sources", () => {
+    const result = buildCurriculumProposal({
+      subjectId,
+      sources: [
+        source("pdm", "PDM.pdf", [
+          element("Durée totale : 300 heures", "page 1"),
+          element("Module 1 Maintenance", "page 2"),
+          element("Durée 300 heures", "page 2"),
+        ]),
+        source("guide_pedagogique", "Guide.pdf", []),
+        source("guide_evaluation", "Evaluation.pdf", []),
+      ],
+    });
+
+    expect(result.proposal.approvedTotalsHours).toEqual({
+      value: 300,
+      references: [{ documentId: DOCUMENT_ID, documentVersionId: VERSION_ID, location: "page 1" }],
+    });
+    expect(result.proposal.conflicts).toEqual([]);
+  });
+
+  it("laisse approvedTotalsHours absent quand aucune source officielle n'énonce de total", () => {
+    const result = buildCurriculumProposal({
+      subjectId,
+      sources: [
+        source("pdm", "PDM.pdf", [
+          element("Module 1 Maintenance", "page 1"),
+          element("Durée 100 heures", "page 1"),
+        ]),
+        source("guide_pedagogique", "Guide.pdf", []),
+        source("guide_evaluation", "Evaluation.pdf", []),
+      ],
+    });
+
+    expect(result.proposal.approvedTotalsHours).toBeUndefined();
+    expect(result.proposal.conflicts).toEqual([]);
+  });
+
+  it("crée un conflit sans choisir de valeur quand deux sources officielles contredisent le total", () => {
+    const result = buildCurriculumProposal({
+      subjectId,
+      sources: [
+        source("pdm", "PDM.pdf", [element("Durée totale : 300 heures", "page 1")]),
+        source("guide_pedagogique", "Guide.pdf", [
+          element("Volume horaire total : 280 h", "page 3"),
+        ]),
+        source("guide_evaluation", "Evaluation.pdf", []),
+      ],
+    });
+
+    expect(result.proposal.approvedTotalsHours).toBeUndefined();
+    expect(result.proposal.conflicts).toEqual([
+      {
+        fieldPath: "approvedTotalsHours",
+        values: [
+          {
+            value: "300",
+            reference: {
+              documentId: DOCUMENT_ID,
+              documentVersionId: VERSION_ID,
+              location: "page 1",
+            },
+          },
+          {
+            value: "280",
+            reference: {
+              documentId: DOCUMENT_ID,
+              documentVersionId: VERSION_ID,
+              location: "page 3",
+            },
+          },
+        ],
+      },
+    ]);
+    expect(
+      validateCurriculumProposal(result.proposal).issues.some(
+        (issue) =>
+          issue.code === "unresolved_conflict" &&
+          issue.fieldPath === "approvedTotalsHours" &&
+          issue.severity === "blocking",
+      ),
+    ).toBe(true);
+  });
 });

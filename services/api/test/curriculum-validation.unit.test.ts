@@ -64,7 +64,7 @@ function validProposal(): CurriculumProposal {
     ],
     evaluationCriteria: [],
     conflicts: [],
-    approvedTotalsHours: 100,
+    approvedTotalsHours: referencedHours(100),
   };
 }
 
@@ -106,7 +106,7 @@ describe("validateCurriculumProposal", () => {
 
   it("bloque l'approbation si le total des modules ne correspond pas au total officiel", () => {
     const proposal = validProposal();
-    proposal.approvedTotalsHours = 120;
+    proposal.approvedTotalsHours = referencedHours(120);
 
     const report = validateCurriculumProposal(proposal);
 
@@ -118,6 +118,47 @@ describe("validateCurriculumProposal", () => {
       }),
     ]);
     expect(canApproveCurriculum(report)).toBe(false);
+  });
+
+  it("bloque l'approbation si approvedTotalsHours n'a aucune provenance", () => {
+    const proposal = validProposal();
+    proposal.approvedTotalsHours = { value: 100, references: [] };
+
+    const report = validateCurriculumProposal(proposal);
+
+    expect(report.issues).toEqual([
+      expect.objectContaining({
+        code: "missing_reference",
+        severity: "blocking",
+        fieldPath: "approvedTotalsHours",
+      }),
+    ]);
+    expect(canApproveCurriculum(report)).toBe(false);
+  });
+
+  it("n'émet pas de blocage ni d'écart si aucun total officiel n'est présent", () => {
+    const proposal = validProposal();
+    delete proposal.approvedTotalsHours;
+
+    const report = validateCurriculumProposal(proposal, { subjectPlannedHours: 300 });
+
+    expect(report.issues).toEqual([]);
+    expect(canApproveCurriculum(report)).toBe(true);
+  });
+
+  it("signale sans bloquer un écart entre le total officiel et subjects.planned_hours", () => {
+    const proposal = validProposal();
+
+    const report = validateCurriculumProposal(proposal, { subjectPlannedHours: 300 });
+
+    expect(report.issues).toEqual([
+      expect.objectContaining({
+        code: "subject_hours_discrepancy",
+        severity: "warning",
+        fieldPath: "approvedTotalsHours",
+      }),
+    ]);
+    expect(canApproveCurriculum(report)).toBe(true);
   });
 
   it("signale une valeur extraite sans référence de source", () => {
@@ -241,7 +282,7 @@ describe("validateCurriculumProposal", () => {
 
   it("ne lève jamais un blocage déterministe avec une simple résolution textuelle", () => {
     const proposal = validProposal();
-    proposal.approvedTotalsHours = 120;
+    proposal.approvedTotalsHours = referencedHours(120);
     const report = validateCurriculumProposal(proposal);
     const mismatch = report.issues.find((issue) => issue.code === "total_hours_mismatch");
     if (!mismatch) throw new Error("blocage de durée attendu");
@@ -257,10 +298,10 @@ describe("validateCurriculumProposal", () => {
 
   it("lève le blocage après correction des données et revalidation", () => {
     const proposal = validProposal();
-    proposal.approvedTotalsHours = 120;
+    proposal.approvedTotalsHours = referencedHours(120);
     expect(canApproveCurriculum(validateCurriculumProposal(proposal))).toBe(false);
 
-    proposal.approvedTotalsHours = 100;
+    proposal.approvedTotalsHours = referencedHours(100);
     const revalidated = validateCurriculumProposal(proposal);
     expect(revalidated.issues).toEqual([]);
     expect(canApproveCurriculum(revalidated)).toBe(true);

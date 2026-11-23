@@ -11,6 +11,7 @@ import {
   auditEvents,
   curriculumCorrections,
   curriculumIssues,
+  curriculumSourceLinks,
   curriculumVersions,
   modules,
   sourceDocumentVersions,
@@ -98,7 +99,7 @@ function validProposal(
     ],
     evaluationCriteria: [],
     conflicts: [],
-    approvedTotalsHours: 100,
+    approvedTotalsHours: referencedHours(100, docId, docVersionId),
   };
 }
 
@@ -110,7 +111,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-async function createIsolatedSubject(ownerId = formateur.sub) {
+async function createIsolatedSubject(ownerId = formateur.sub, plannedHours = 100) {
   const suffix = randomUUID().slice(0, 8);
   const inserted = await db
     .insert(subjects)
@@ -118,7 +119,7 @@ async function createIsolatedSubject(ownerId = formateur.sub) {
       code: `ISO-${suffix.toUpperCase()}`,
       name: `Matière ${suffix}`,
       targetAudience: "Apprenants en maintenance",
-      plannedHours: 100,
+      plannedHours,
       createdBy: ownerId,
     })
     .returning({ id: subjects.id });
@@ -158,7 +159,7 @@ beforeAll(async () => {
       code: `CURRICULUM-SVC-${randomUUID().slice(0, 6).toUpperCase()}`,
       name: "Maintenance informatique",
       targetAudience: "Apprenants en maintenance",
-      plannedHours: 300,
+      plannedHours: 100,
       createdBy: formateur.sub,
     })
     .returning({ id: subjects.id });
@@ -218,7 +219,7 @@ describe("curriculum service", () => {
 
   it("refuse l'approbation tant qu'un blocage subsiste", async () => {
     const proposal = validProposal();
-    proposal.approvedTotalsHours = 120;
+    proposal.approvedTotalsHours = referencedHours(120);
     const draft = await createCurriculumDraft(db, { proposal, actorId: formateur.sub });
 
     await expect(
@@ -341,7 +342,7 @@ describe("curriculum service", () => {
 
   it("ne lève pas un blocage déterministe par une résolution textuelle", async () => {
     const proposal = validProposal();
-    proposal.approvedTotalsHours = 120;
+    proposal.approvedTotalsHours = referencedHours(120);
     const draft = await createCurriculumDraft(db, { proposal, actorId: formateur.sub });
     const issues = await listCurriculumIssues(db, draft.id);
     const mismatch = issues.find((issue) => issue.code === "total_hours_mismatch");
@@ -375,7 +376,7 @@ describe("curriculum service", () => {
 
   it("refuse l'approbation quand les signalements appartiennent à une autre révision", async () => {
     const proposal = validProposal();
-    proposal.approvedTotalsHours = 120;
+    proposal.approvedTotalsHours = referencedHours(120);
     const draft = await createCurriculumDraft(db, { proposal, actorId: formateur.sub });
     await db
       .update(curriculumIssues)
@@ -460,7 +461,7 @@ describe("curriculum service", () => {
     expect(created[0]?.actorId).toBe(formateur.sub);
 
     const invalid = validProposal();
-    invalid.approvedTotalsHours = 120;
+    invalid.approvedTotalsHours = referencedHours(120);
     invalid.modules[0]!.code.references = [];
     const blocked = await createCurriculumDraft(db, { proposal: invalid, actorId: formateur.sub });
     let caught: unknown;
@@ -1123,6 +1124,175 @@ describe("curriculum service", () => {
       } finally {
         await Promise.all([dbA.close(), dbB.close()]);
       }
+    });
+  });
+
+  describe("source de vérité de approvedTotalsHours (D-15)", () => {
+    it("persiste la provenance de approvedTotalsHours dans curriculum_source_links et n'invente jamais de total depuis subjects.planned_hours", async () => {
+      const isoWithOfficial = await createIsolatedSubject(formateur.sub, 100);
+      const draftOfficial = await createCurriculumDraft(db, {
+        proposal: isoWithOfficial.proposal,
+        actorId: formateur.sub,
+      });
+      const links = await db
+        .select()
+        .from(curriculumSourceLinks)
+        .where(
+          and(
+            eq(curriculumSourceLinks.curriculumVersionId, draftOfficial.id),
+            eq(curriculumSourceLinks.fieldPath, "approvedTotalsHours"),
+          ),
+        );
+      expect(links).toHaveLength(1);
+      expect(links[0]?.documentVersionId).toBe(isoWithOfficial.document.versionId);
+
+      const isoWithoutTotal = await createIsolatedSubject(formateur.sub, 300);
+      const noTotalProposal = structuredClone(isoWithoutTotal.proposal);
+      delete noTotalProposal.approvedTotalsHours;
+      const draftNoTotal = await createCurriculumDraft(db, {
+        proposal: noTotalProposal,
+        actorId: formateur.sub,
+      });
+      const stored = await getCurriculumProposal(db, draftNoTotal.id);
+      expect(stored?.approvedTotalsHours).toBeUndefined();
+      expect(await listCurriculumIssues(db, draftNoTotal.id)).toEqual([]);
+      const approved = await approveCurriculumVersion(db, {
+        versionId: draftNoTotal.id,
+        actorId: formateur.sub,
+      });
+      expect(approved.status).toBe("approved");
+
+      await expect(
+        recordCurriculumCorrection(db, {
+          versionId: (
+            await createCurriculumDraft(db, {
+              proposal: noTotalProposal,
+              actorId: formateur.sub,
+            })
+          ).id,
+          fieldPath: "approvedTotalsHours",
+          value: 300,
+          decidedBy: formateur.sub,
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it("signale sans bloquer un écart entre le total officiel et subjects.planned_hours sans le dupliquer", async () => {
+      const iso = await createIsolatedSubject(formateur.sub, 300);
+      const draft = await createCurriculumDraft(db, {
+        proposal: iso.proposal,
+        actorId: formateur.sub,
+      });
+
+      await recordCurriculumCorrection(db, {
+        versionId: draft.id,
+        fieldPath: "modules[0].title",
+        value: "Maintenance revue",
+        decidedBy: formateur.sub,
+      });
+
+      const issues = await listCurriculumIssues(db, draft.id);
+      const discrepancies = issues.filter((issue) => issue.code === "subject_hours_discrepancy");
+      expect(discrepancies).toHaveLength(1);
+      expect(discrepancies[0]?.severity).toBe("warning");
+      expect(discrepancies[0]?.fieldPath).toBe("approvedTotalsHours");
+
+      const approved = await approveCurriculumVersion(db, {
+        versionId: draft.id,
+        actorId: formateur.sub,
+      });
+      expect(approved.status).toBe("approved");
+    });
+
+    it("bloque un conflit de totaux officiels, conserve la provenance officielle après arbitrage et vérifie total_hours_mismatch", async () => {
+      const iso = await createIsolatedSubject(formateur.sub, 300);
+      const guideDoc = await createSourceDocument(db, {
+        subjectId: iso.subjectId,
+        category: "guide_pedagogique",
+        title: "Guide.pdf",
+        originalFilename: "Guide.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1024,
+        sha256: "f".repeat(64),
+        storageKey: `sources/${randomUUID()}.pdf`,
+        uploadedBy: formateur.sub,
+      });
+
+      const conflictProposal = structuredClone(iso.proposal);
+      delete conflictProposal.approvedTotalsHours;
+      conflictProposal.conflicts.push({
+        fieldPath: "approvedTotalsHours",
+        values: [
+          {
+            value: "300",
+            reference: reference("page 1", iso.document.id, iso.document.versionId),
+          },
+          {
+            value: "280",
+            reference: reference("page 3", guideDoc.id, guideDoc.versionId),
+          },
+        ],
+      });
+
+      const draft = await createCurriculumDraft(db, {
+        proposal: conflictProposal,
+        actorId: formateur.sub,
+      });
+      await expect(
+        approveCurriculumVersion(db, { versionId: draft.id, actorId: formateur.sub }),
+      ).rejects.toBeInstanceOf(CurriculumApprovalBlockedError);
+
+      const conflictIssue = (await listCurriculumIssues(db, draft.id)).find(
+        (issue) =>
+          issue.code === "unresolved_conflict" && issue.fieldPath === "approvedTotalsHours",
+      )!;
+      await resolveCurriculumIssue(db, {
+        issueId: conflictIssue.id,
+        decision: "Le PDM fait foi sur 300 h.",
+        decidedBy: formateur.sub,
+      });
+
+      await recordCurriculumCorrection(db, {
+        versionId: draft.id,
+        fieldPath: "approvedTotalsHours",
+        value: 300,
+        decidedBy: formateur.sub,
+      });
+
+      const snapshotAfter = await getCurriculumProposal(db, draft.id);
+      expect(snapshotAfter?.approvedTotalsHours).toEqual({
+        value: 300,
+        references: [reference("page 1", iso.document.id, iso.document.versionId)],
+      });
+
+      const issuesAfter = await listCurriculumIssues(db, draft.id);
+      expect(
+        issuesAfter.some(
+          (issue) => issue.code === "total_hours_mismatch" && issue.severity === "blocking",
+        ),
+      ).toBe(true);
+      await expect(
+        approveCurriculumVersion(db, { versionId: draft.id, actorId: formateur.sub }),
+      ).rejects.toBeInstanceOf(CurriculumApprovalBlockedError);
+
+      await recordCurriculumCorrection(db, {
+        versionId: draft.id,
+        fieldPath: "modules[0].plannedHours",
+        value: 300,
+        decidedBy: formateur.sub,
+      });
+      await recordCurriculumCorrection(db, {
+        versionId: draft.id,
+        fieldPath: "sequences[0].plannedHours",
+        value: 300,
+        decidedBy: formateur.sub,
+      });
+
+      const approved = await approveCurriculumVersion(db, {
+        versionId: draft.id,
+        actorId: formateur.sub,
+      });
+      expect(approved.status).toBe("approved");
     });
   });
 });

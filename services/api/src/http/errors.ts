@@ -1,6 +1,11 @@
 import type { ErrorCode, ErrorDetail, ErrorEnvelope } from "@ipa/contracts";
 import type { NextFunction, Request, Response } from "express";
 
+export interface AppErrorOptions {
+  cause?: unknown;
+  logContext?: Record<string, unknown>;
+}
+
 /**
  * Application error carrying everything the central error middleware needs —
  * nothing internal (paths, credentials, stack) ever reaches the envelope.
@@ -9,13 +14,21 @@ export class AppError extends Error {
   readonly status: number;
   readonly code: ErrorCode;
   readonly details: ErrorDetail[];
+  readonly logContext?: Record<string, unknown>;
 
-  constructor(status: number, code: ErrorCode, message: string, details: ErrorDetail[] = []) {
-    super(message);
+  constructor(
+    status: number,
+    code: ErrorCode,
+    message: string,
+    details: ErrorDetail[] = [],
+    options?: AppErrorOptions,
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "AppError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.logContext = options?.logContext;
   }
 }
 
@@ -58,10 +71,11 @@ export function errorMiddleware(): (
   return (err, req, res, _next) => {
     const requestId = req.id ?? "unknown";
     if (err instanceof AppError) {
+      const logPayload = err.logContext ? { err, ...err.logContext } : { err };
       if (err.status >= 500) {
-        req.log?.error({ err }, `request failed: ${err.code}`);
+        req.log?.error(logPayload, `request failed: ${err.code}`);
       } else {
-        req.log?.warn({ err }, `request rejected: ${err.code}`);
+        req.log?.warn(logPayload, `request rejected: ${err.code}`);
       }
       res.status(err.status).json(errorEnvelope(err.code, requestId, err.message, err.details));
       return;

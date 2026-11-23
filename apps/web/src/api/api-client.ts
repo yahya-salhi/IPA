@@ -61,18 +61,11 @@ export interface ApiRequestOptions {
   body?: unknown;
 }
 
-/**
- * Single fetch wrapper for every API call. Returns the parsed JSON body as
- * `unknown`; call sites validate it with the shared contracts schemas, which
- * keeps types honest end to end. `204` resolves to `undefined`.
- */
-export async function apiFetch(path: string, options: ApiRequestOptions = {}): Promise<unknown> {
+async function executeFetch(path: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      method: options.method ?? "GET",
-      headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      ...init,
       credentials: "same-origin",
     });
   } catch {
@@ -87,8 +80,32 @@ export async function apiFetch(path: string, options: ApiRequestOptions = {}): P
   if (!response.ok) {
     throw await toApiError(response);
   }
+  return response;
+}
+
+/**
+ * Single fetch wrapper for every API call. Returns the parsed JSON body as
+ * `unknown`; call sites validate it with the shared contracts schemas, which
+ * keeps types honest end to end. `204` resolves to `undefined`.
+ */
+export async function apiFetch(path: string, options: ApiRequestOptions = {}): Promise<unknown> {
+  const response = await executeFetch(path, {
+    method: options.method ?? "GET",
+    headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
   if (response.status === 204) {
     return undefined;
   }
+  return response.json();
+}
+
+/** Uploads a raw file payload for binary source endpoints (PDF/DOCX/XLSX). */
+export async function apiUpload(path: string, file: Blob, contentType: string): Promise<unknown> {
+  const response = await executeFetch(path, {
+    method: "POST",
+    headers: { "Content-Type": contentType },
+    body: file,
+  });
   return response.json();
 }

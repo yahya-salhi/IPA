@@ -7,6 +7,10 @@ import {
   type ProvenanceReference,
 } from "@ipa/contracts";
 
+export interface CurriculumValidationContext {
+  subjectPlannedHours?: number;
+}
+
 function makeIssue(
   code: CurriculumIssueCode,
   fieldPath: string,
@@ -16,7 +20,11 @@ function makeIssue(
   return {
     code,
     severity:
-      code === "instructor_defined_code" || code === "unmapped_content" ? "warning" : "blocking",
+      code === "instructor_defined_code" ||
+      code === "unmapped_content" ||
+      code === "subject_hours_discrepancy"
+        ? "warning"
+        : "blocking",
     fieldPath,
     message: CURRICULUM_ISSUE_MESSAGES[code],
     references,
@@ -27,6 +35,7 @@ function makeIssue(
 /** Pure deterministic validation of an extracted curriculum proposal (spec4 §3.4). */
 export function validateCurriculumProposal(
   proposal: CurriculumProposal,
+  context?: CurriculumValidationContext,
 ): CurriculumValidationReport {
   const issues: CurriculumIssue[] = [];
   const referencedFields: Array<{ path: string; references: ProvenanceReference[] }> = [];
@@ -79,6 +88,12 @@ export function validateCurriculumProposal(
       },
     );
   });
+  if (proposal.approvedTotalsHours !== undefined) {
+    referencedFields.push({
+      path: "approvedTotalsHours",
+      references: proposal.approvedTotalsHours.references,
+    });
+  }
 
   for (const field of referencedFields) {
     if (field.references.length === 0) {
@@ -113,13 +128,28 @@ export function validateCurriculumProposal(
   });
 
   if (proposal.approvedTotalsHours !== undefined) {
+    const officialTotal = proposal.approvedTotalsHours.value;
     const total = proposal.modules.reduce((sum, module) => sum + module.plannedHours.value, 0);
-    if (total !== proposal.approvedTotalsHours) {
+    if (total !== officialTotal) {
       issues.push(
         makeIssue(
           "total_hours_mismatch",
           "approvedTotalsHours",
-          proposal.modules.flatMap((module) => module.plannedHours.references),
+          proposal.approvedTotalsHours.references.length > 0
+            ? proposal.approvedTotalsHours.references
+            : proposal.modules.flatMap((module) => module.plannedHours.references),
+        ),
+      );
+    }
+    if (
+      context?.subjectPlannedHours !== undefined &&
+      officialTotal !== context.subjectPlannedHours
+    ) {
+      issues.push(
+        makeIssue(
+          "subject_hours_discrepancy",
+          "approvedTotalsHours",
+          proposal.approvedTotalsHours.references,
         ),
       );
     }
