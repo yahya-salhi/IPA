@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -110,6 +111,7 @@ export const sourceDocumentVersions = pgTable(
       .references(() => sourceDocuments.id, { onDelete: "cascade" }),
     versionNumber: integer("version_number").notNull(),
     storageKey: text("storage_key").notNull(),
+    sha256: text("sha256"),
     parserVersion: text("parser_version"),
     extractionStatus: text("extraction_status").notNull().default("pending"),
     extractedAt: timestamp("extracted_at", { withTimezone: true }),
@@ -129,6 +131,9 @@ export const curriculumVersions = pgTable(
     versionNumber: integer("version_number").notNull(),
     status: text("status").notNull().default("draft"),
     sourceSetHash: text("source_set_hash").notNull().default(""),
+    revisionId: uuid("revision_id").notNull().defaultRandom(),
+    validatedRevisionId: uuid("validated_revision_id"),
+    staleRevision: boolean("stale_revision").notNull().default(false),
     proposalJson: jsonb("proposal_json").$type<unknown>().notNull().default({}),
     approvedBy: uuid("approved_by").references(() => users.id),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
@@ -235,6 +240,7 @@ export const curriculumSourceLinks = pgTable(
       .references(() => sourceDocumentVersions.id),
     location: text("location").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("curriculum_source_links_field_idx").on(table.curriculumVersionId, table.fieldPath),
@@ -248,6 +254,7 @@ export const curriculumIssues = pgTable(
     curriculumVersionId: uuid("curriculum_version_id")
       .notNull()
       .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    revisionId: uuid("revision_id").notNull(),
     code: text("code").notNull(),
     severity: text("severity").$type<IssueSeverity>().notNull(),
     fieldPath: text("field_path").notNull(),
@@ -267,8 +274,12 @@ export const curriculumIssues = pgTable(
     resolution: jsonb("resolution").$type<IssueResolution>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
   },
-  (table) => [index("curriculum_issues_version_idx").on(table.curriculumVersionId)],
+  (table) => [
+    index("curriculum_issues_version_idx").on(table.curriculumVersionId),
+    index("curriculum_issues_revision_idx").on(table.curriculumVersionId, table.revisionId),
+  ],
 );
 
 export const curriculumCorrections = pgTable(
@@ -285,6 +296,7 @@ export const curriculumCorrections = pgTable(
       .references(() => users.id),
     decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("curriculum_corrections_version_idx").on(table.curriculumVersionId, table.fieldPath),

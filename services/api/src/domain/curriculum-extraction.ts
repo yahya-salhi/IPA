@@ -1,14 +1,20 @@
 import {
   CURRICULUM_ISSUE_MESSAGES,
+  SOURCE_CATEGORIES,
   type CurriculumIssue,
+  type CurriculumIssueCode,
   type CurriculumProposal,
+  type ExtractedConflict,
   type ParsedDocument,
   type ProvenanceReference,
+  type SourceCategory,
 } from "@ipa/contracts";
 
 export interface ParsedSource {
   documentId: string;
   documentVersionId: string;
+  filename: string;
+  category: SourceCategory;
   document: ParsedDocument;
 }
 
@@ -17,23 +23,35 @@ interface ValuedReference {
   references: ProvenanceReference[];
 }
 
+interface ConflictCandidate {
+  value: string;
+  reference: ProvenanceReference;
+  fieldPath: string;
+}
+
 function textValue(value: string, reference: ProvenanceReference): ValuedReference {
   return { value, references: [reference] };
 }
 
-function warning(
-  code: "unmapped_content" | "empty_or_scanned_page" | "malformed_page",
+function issue(
+  code: CurriculumIssueCode,
   fieldPath: string,
+  severity: "blocking" | "warning",
   references: ProvenanceReference[] = [],
+  competingReferences: ProvenanceReference[] = [],
 ): CurriculumIssue {
   return {
     code,
-    severity: "warning",
+    severity,
     fieldPath,
     message: CURRICULUM_ISSUE_MESSAGES[code],
     references,
-    competingReferences: [],
+    competingReferences,
   };
+}
+
+function locationLabel(source: ParsedSource, location: string): string {
+  return `${source.filename}:${location}`;
 }
 
 /** Deterministic proposal builder — no model call, every value keeps its source location. */
@@ -46,17 +64,42 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
   const competencies: CurriculumProposal["competencies"] = [];
   const criteria: CurriculumProposal["evaluationCriteria"] = [];
   const warnings: CurriculumIssue[] = [];
+  const conflicts: ExtractedConflict[] = [];
+  const candidates = new Map<string, ConflictCandidate[]>();
+  const unmappedLocations: string[] = [];
   let currentModuleCode: ValuedReference | undefined;
   let currentSequenceTitle: ValuedReference | undefined;
-  const unmappedLocations: string[] = [];
+
+  function recordCandidate(
+    key: string,
+    value: string,
+    reference: ProvenanceReference,
+    fieldPath: string,
+  ): void {
+    const existing = candidates.get(key) ?? [];
+    existing.push({ value, reference, fieldPath });
+    candidates.set(key, existing);
+  }
+
+  for (const category of SOURCE_CATEGORIES) {
+    if (!input.sources.some((source) => source.category === category)) {
+      warnings.push(issue("missing_source_category", `sources.${category}`, "blocking"));
+    }
+  }
 
   for (const source of input.sources) {
-    for (const warningFromParser of source.document.warnings) {
-      const code =
-        warningFromParser.code === "empty_or_scanned_page"
-          ? "empty_or_scanned_page"
-          : "malformed_page";
-      warnings.push(warning(code, warningFromParser.location ?? source.documentVersionId));
+    for (const parserWarning of source.document.warnings) {
+      const location = parserWarning.location ?? source.documentVersionId;
+      const reference: ProvenanceReference = {
+        documentId: source.documentId,
+        documentVersionId: source.documentVersionId,
+        location,
+      };
+      warnings.push(
+        issue(parserWarning.code, locationLabel(source, location), parserWarning.severity, [
+          reference,
+        ]),
+      );
     }
 
     for (const element of source.document.elements) {
@@ -65,6 +108,7 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
         documentVersionId: source.documentVersionId,
         location: element.location,
       };
+      const label = locationLabel(source, element.location);
       const lines =
         element.kind === "table"
           ? (element.table ?? []).map((row) => row.join(" "))
@@ -84,17 +128,26 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
         const duration = /^dur[ée]e\s*:?\s*(\d+(?:[.,]\d+)?)\s*(?:h|heures?)?/i.exec(text);
 
         if (module) {
-          const label = text;
-          currentModuleCode = textValue(label, reference);
+          const moduleLabel = text;
+          currentModuleCode = textValue(moduleLabel, reference);
           const hours = /(\d+(?:[.,]\d+)?)\s*(?:h|heures?)/i.exec(text);
+          const hoursValue = hours ? Number(hours[1]?.replace(",", ".") ?? 0) : 0;
           modules.push({
             code: currentModuleCode,
-            title: textValue(label, reference),
+            title: textValue(moduleLabel, reference),
             plannedHours: {
-              value: hours ? Number(hours[1]?.replace(",", ".") ?? 0) : 0,
+              value: hoursValue,
               references: hours ? [reference] : [],
             },
           });
+          if (hours) {
+            recordCandidate(
+              `module:${moduleLabel}:hours`,
+              String(hoursValue),
+              reference,
+              `modules[${modules.length - 1}].plannedHours`,
+            );
+          }
         } else if (sequence) {
           currentSequenceTitle = textValue(text, reference);
           if (currentModuleCode) {
@@ -107,16 +160,26 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
               competencyCodes: [],
               seances: [],
             });
+            recordCandidate(
+              `sequence:${text}:title`,
+              text,
+              reference,
+              `sequences[${sequences.length - 1}].title`,
+            );
           } else {
-            warnings.push(warning("unmapped_content", element.location, [reference]));
+            warnings.push(issue("unmapped_content", label, "warning", [reference]));
           }
         } else if (duration && currentModuleCode) {
           const latestModule = modules.at(-1);
           if (latestModule) {
-            latestModule.plannedHours = {
-              value: Number(duration[1]?.replace(",", ".") ?? 0),
-              references: [reference],
-            };
+            const value = Number(duration[1]?.replace(",", ".") ?? 0);
+            latestModule.plannedHours = { value, references: [reference] };
+            recordCandidate(
+              `module:${latestModule.code.value}:hours`,
+              String(value),
+              reference,
+              `modules[${modules.length - 1}].plannedHours`,
+            );
           }
         } else if (seance && currentSequenceTitle) {
           const latestSequence = sequences.at(-1);
@@ -128,12 +191,19 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
           sequences.at(-1)?.objectives.push(textValue(objective[1]?.trim() ?? text, reference));
         } else if (competency) {
           const code = competency[1] ?? text;
+          const description = competency[2]?.trim() || code;
           competencies.push({
             code: textValue(code, reference),
-            description: textValue(competency[2]?.trim() || code, reference),
+            description: textValue(description, reference),
             origin: "official",
           });
           sequences.at(-1)?.competencyCodes.push(textValue(code, reference));
+          recordCandidate(
+            `competency:${code}:description`,
+            description,
+            reference,
+            `competencies[${competencies.length - 1}].description`,
+          );
         } else if (criterion) {
           const code = criterion[1] ?? text;
           criteria.push({
@@ -142,13 +212,24 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
           });
         } else {
           unmappedLocations.push(element.location);
+          warnings.push(issue("unmapped_content", label, "warning", [reference]));
         }
       }
     }
   }
 
-  for (const location of unmappedLocations) {
-    warnings.push(warning("unmapped_content", location));
+  for (const values of candidates.values()) {
+    const distinct = new Map(values.map((candidate) => [candidate.value, candidate]));
+    if (distinct.size < 2) continue;
+    const first = values[0];
+    if (!first) continue;
+    conflicts.push({
+      fieldPath: first.fieldPath,
+      values: [...distinct.values()].map((candidate) => ({
+        value: candidate.value,
+        reference: candidate.reference,
+      })),
+    });
   }
 
   return {
@@ -158,7 +239,7 @@ export function buildCurriculumProposal(input: { subjectId: string; sources: Par
       sequences,
       competencies,
       evaluationCriteria: criteria,
-      conflicts: [],
+      conflicts,
       unmappedLocations,
     },
     warnings,

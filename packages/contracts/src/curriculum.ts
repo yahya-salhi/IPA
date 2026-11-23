@@ -172,6 +172,8 @@ export const CURRICULUM_ISSUE_MESSAGES = {
   instructor_defined_code:
     "Ce code est défini par le formateur : il n'est pas une exigence officielle.",
   unmapped_content: "Ce contenu source n'a pas pu être rattaché à la structure du programme.",
+  missing_source_category: "Une catégorie de document officiel obligatoire est absente du dossier.",
+  empty_page: "Cette page est vide : fournir un document texte.",
   empty_or_scanned_page: "Cette page est vide ou scannée : fournir un document texte.",
   malformed_page: "Cette page est illisible et doit être vérifiée.",
 } as const;

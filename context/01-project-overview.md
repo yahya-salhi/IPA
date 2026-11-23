@@ -401,6 +401,11 @@ To ensure operational security and pedagogical privacy on the local pilot, the p
 | `account_created` / `role_assigned` | App-managed accounts are provisioned or roles change |
 | `curriculum_approved` | A curriculum version is approved |
 | `source_document_uploaded` | An official source original is stored with its hash and version |
+| `curriculum_issue_resolved` | A documented Formateur decision is recorded on an issue (it never changes validation) |
+| `curriculum_correction_recorded` | A corrected field triggers revalidation and normalized-row rebuild |
+| `curriculum_draft_created` | A curriculum draft is created with its revision and source-set hash |
+| `curriculum_approval_rejected` | Approval is refused (blocking or stale validation) |
+| `source_document_replaced` | A new source version replaces a previous original |
 | `amendment_added` | A labelled Formateur amendment is recorded |
 | `enrichment_approved` / `enrichment_rejected` | Review decision on an instructor enrichment item (on its amendment record) |
 | `enrichment_compatibility_confirmed` | An enrichment item is explicitly confirmed compatible with a later official version |

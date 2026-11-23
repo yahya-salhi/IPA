@@ -3,12 +3,12 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SourceCategory } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
-import { logAuditEvent } from "./audit-service.js";
 import {
   createSourceDocument,
   replaceSourceDocument,
   type SourceDocumentRecord,
 } from "./curriculum-service.js";
+import { assertSourceAccess, assertSubjectAccess } from "./subject-access.js";
 
 export interface StoreUploadedSourceInput {
   subjectId: string;
@@ -21,11 +21,12 @@ export interface StoreUploadedSourceInput {
   uploadedBy: string;
 }
 
-/** Writes the original under a generated key, then records its hash and version. */
+/** Writes the original under a generated key after authorization, then records DB + audit atomically. */
 export async function storeUploadedSource(
   db: Db,
   input: StoreUploadedSourceInput,
 ): Promise<SourceDocumentRecord> {
+  await assertSubjectAccess(db, input.uploadedBy, input.subjectId);
   const sha256 = createHash("sha256").update(input.buffer).digest("hex");
   const storageKey = `${randomUUID()}${input.extension}`;
   const directory = path.join(input.storageRoot, "sources");
@@ -34,7 +35,7 @@ export async function storeUploadedSource(
   await writeFile(target, input.buffer, { flag: "wx" });
 
   try {
-    const record = await createSourceDocument(db, {
+    return await createSourceDocument(db, {
       subjectId: input.subjectId,
       category: input.category,
       title: input.originalFilename,
@@ -45,29 +46,19 @@ export async function storeUploadedSource(
       storageKey,
       uploadedBy: input.uploadedBy,
     });
-    await logAuditEvent(db, {
-      actorId: input.uploadedBy,
-      action: "source_document_uploaded",
-      targetType: "source_document",
-      targetId: record.id,
-      metadata: {
-        sha256,
-        category: input.category,
-        versionNumber: record.versionNumber,
-      },
-    });
-    return record;
   } catch (error) {
     await rm(target, { force: true });
     throw error;
   }
 }
 
-/** Stores a replacement original as a new source version; earlier versions stay intact. */
+/** Stores a replacement original after authorization; DB, draft invalidation and audit commit together. */
 export async function storeSourceReplacement(
   db: Db,
   input: {
     documentId: string;
+    category: SourceCategory;
+    originalFilename: string;
     mimeType: string;
     buffer: Buffer;
     extension: string;
@@ -75,6 +66,7 @@ export async function storeSourceReplacement(
     uploadedBy: string;
   },
 ): Promise<SourceDocumentRecord> {
+  await assertSourceAccess(db, input.uploadedBy, input.documentId);
   const sha256 = createHash("sha256").update(input.buffer).digest("hex");
   const storageKey = `${randomUUID()}${input.extension}`;
   const directory = path.join(input.storageRoot, "sources");
@@ -83,25 +75,16 @@ export async function storeSourceReplacement(
   await writeFile(target, input.buffer, { flag: "wx" });
 
   try {
-    const record = await replaceSourceDocument(db, {
+    return await replaceSourceDocument(db, {
       documentId: input.documentId,
+      category: input.category,
+      originalFilename: input.originalFilename,
       storageKey,
       mimeType: input.mimeType,
       sizeBytes: input.buffer.length,
       sha256,
+      requestedBy: input.uploadedBy,
     });
-    await logAuditEvent(db, {
-      actorId: input.uploadedBy,
-      action: "source_document_uploaded",
-      targetType: "source_document",
-      targetId: record.id,
-      metadata: {
-        sha256,
-        versionNumber: record.versionNumber,
-        replacesDocumentId: input.documentId,
-      },
-    });
-    return record;
   } catch (error) {
     await rm(target, { force: true });
     throw error;

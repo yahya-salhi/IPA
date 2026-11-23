@@ -11,7 +11,7 @@ export const parsedElementSchema = z.object({
 export type ParsedElement = z.infer<typeof parsedElementSchema>;
 
 export const extractionWarningSchema = z.object({
-  code: z.enum(["empty_or_scanned_page", "malformed_page"]),
+  code: z.enum(["empty_page", "empty_or_scanned_page", "malformed_page"]),
   severity: z.enum(["blocking", "warning"]),
   message: z.string(),
   location: z.string().nullable(),

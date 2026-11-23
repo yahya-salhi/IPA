@@ -1,10 +1,11 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Subject, SubjectCreateInput, SubjectUpdateInput } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
 import { subjects } from "../db/schema.js";
-import { conflictError, notFoundError, validationError } from "../http/errors.js";
+import { conflictError, forbiddenError, validationError } from "../http/errors.js";
 import type { SessionClaims } from "../http/session.js";
 import { logAuditEvent } from "./audit-service.js";
+import { assertSubjectAccess } from "./subject-access.js";
 
 type SubjectRow = typeof subjects.$inferSelect;
 
@@ -29,21 +30,29 @@ export interface SubjectPagination {
   offset: number;
 }
 
-export async function listSubjects(db: Db, pagination: SubjectPagination): Promise<Subject[]> {
+export async function listSubjects(
+  db: Db,
+  actorId: string,
+  pagination: SubjectPagination,
+): Promise<Subject[]> {
   const rows = await db
     .select()
     .from(subjects)
+    .where(eq(subjects.createdBy, actorId))
     .orderBy(asc(subjects.name), asc(subjects.id))
     .limit(pagination.limit)
     .offset(pagination.offset);
   return rows.map(toDto);
 }
 
-export async function getSubject(db: Db, subjectId: string): Promise<Subject> {
-  const rows = await db.select().from(subjects).where(eq(subjects.id, subjectId));
+export async function getSubject(db: Db, actorId: string, subjectId: string): Promise<Subject> {
+  const rows = await db
+    .select()
+    .from(subjects)
+    .where(and(eq(subjects.id, subjectId), eq(subjects.createdBy, actorId)));
   const row = rows[0];
   if (!row) {
-    throw notFoundError();
+    throw forbiddenError();
   }
   return toDto(row);
 }
@@ -93,6 +102,8 @@ export async function updateSubject(
   subjectId: string,
   input: SubjectUpdateInput,
 ): Promise<Subject> {
+  await assertSubjectAccess(db, actor.sub, subjectId);
+
   const patch: Partial<typeof subjects.$inferInsert> = {};
   if (input.code !== undefined) {
     patch.code = input.code.toUpperCase();
@@ -122,11 +133,11 @@ export async function updateSubject(
     const rows = await db
       .update(subjects)
       .set({ ...patch, updatedAt: new Date() })
-      .where(eq(subjects.id, subjectId))
+      .where(and(eq(subjects.id, subjectId), eq(subjects.createdBy, actor.sub)))
       .returning();
     const row = rows[0];
     if (!row) {
-      throw notFoundError();
+      throw forbiddenError();
     }
     await logAuditEvent(db, {
       actorId: actor.sub,

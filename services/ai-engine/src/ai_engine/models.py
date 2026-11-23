@@ -23,6 +23,7 @@ class WarningSeverity(str, Enum):
 
 
 class WarningCode(str, Enum):
+    EMPTY_PAGE = "empty_page"
     EMPTY_OR_SCANNED_PAGE = "empty_or_scanned_page"
     MALFORMED_PAGE = "malformed_page"
 

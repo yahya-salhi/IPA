@@ -31,7 +31,11 @@ export function makeSubjectRouter(deps: AppDeps): Router {
   router.get("/", validate({ query: listQuerySchema }), async (req, res, next) => {
     try {
       const query = req.validated?.query as { limit: number; offset: number };
-      const subjectsList = await subjectsService.listSubjects(deps.db, query);
+      const subjectsList = await subjectsService.listSubjects(
+        deps.db,
+        requireSession(req).sub,
+        query,
+      );
       res.status(200).json(subjectListResponseSchema.parse({ subjects: subjectsList }));
     } catch (error) {
       next(error);
@@ -51,7 +55,7 @@ export function makeSubjectRouter(deps: AppDeps): Router {
   router.get("/:subjectId", validate({ params: subjectParamsSchema }), async (req, res, next) => {
     try {
       const { subjectId } = req.validated?.params as { subjectId: string };
-      const subject = await subjectsService.getSubject(deps.db, subjectId);
+      const subject = await subjectsService.getSubject(deps.db, requireSession(req).sub, subjectId);
       res.status(200).json(subjectSchema.parse(subject));
     } catch (error) {
       next(error);

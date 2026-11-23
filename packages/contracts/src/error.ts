@@ -11,6 +11,7 @@ export const ERROR_CODES = [
   "NOT_FOUND",
   "CONFLICT",
   "UPLOAD_TOO_LARGE",
+  "PAGE_COUNT_EXCEEDED",
   "INTERNAL_ERROR",
 ] as const;
 

@@ -110,10 +110,64 @@ describe("subjects CRUD", () => {
     expect(subjectSchema.parse(response.body).id).toBe(id);
   });
 
-  it("returns 404 for an unknown subject id", async () => {
+  it("returns uniform 403 for an unknown subject id", async () => {
     const response = await request(app).get(`/api/subjects/${randomUUID()}`).set("Cookie", cookie);
-    expect(response.status).toBe(404);
-    expect(errorEnvelopeSchema.parse(response.body).error.code).toBe("NOT_FOUND");
+    expect(response.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(response.body).error.code).toBe("RESOURCE_NOT_ACCESSIBLE");
+  });
+
+  it("enforces created_by ownership across list, get and patch without leaking existence", async () => {
+    const own = await createSubject("SUBJ-OWN");
+    const ownId = (own.body as { id: string }).id;
+
+    const otherUsername = `other-subj-${randomUUID().slice(0, 8)}`;
+    const otherPassword = "password-other-subjects";
+    await createTestUser(db, {
+      name: "Autre Formateur",
+      username: otherUsername,
+      password: otherPassword,
+      role: "formateur",
+    });
+    const otherCookie = await login(app, otherUsername, otherPassword);
+
+    const otherList = await request(app)
+      .get("/api/subjects?limit=200&offset=0")
+      .set("Cookie", otherCookie);
+    expect(otherList.status).toBe(200);
+    expect(otherList.body.subjects).toEqual([]);
+
+    const deniedGetExisting = await request(app)
+      .get(`/api/subjects/${ownId}`)
+      .set("Cookie", otherCookie);
+    const deniedGetMissing = await request(app)
+      .get(`/api/subjects/${randomUUID()}`)
+      .set("Cookie", otherCookie);
+    expect(deniedGetExisting.status).toBe(403);
+    expect(deniedGetMissing.status).toBe(403);
+    const stripId = (body: unknown) => {
+      const parsed = errorEnvelopeSchema.parse(body).error;
+      return { code: parsed.code, message: parsed.message, details: parsed.details };
+    };
+    expect(stripId(deniedGetExisting.body)).toEqual(stripId(deniedGetMissing.body));
+
+    const auditBefore = await db.select().from(auditEvents).where(eq(auditEvents.targetId, ownId));
+    const deniedPatchExisting = await request(app)
+      .patch(`/api/subjects/${ownId}`)
+      .set("Cookie", otherCookie)
+      .send({ name: "Piraté" });
+    const deniedPatchMissing = await request(app)
+      .patch(`/api/subjects/${randomUUID()}`)
+      .set("Cookie", otherCookie)
+      .send({ name: "Piraté" });
+    expect(deniedPatchExisting.status).toBe(403);
+    expect(deniedPatchMissing.status).toBe(403);
+    expect(stripId(deniedPatchExisting.body)).toEqual(stripId(deniedPatchMissing.body));
+
+    const unchanged = await request(app).get(`/api/subjects/${ownId}`).set("Cookie", cookie);
+    expect(unchanged.status).toBe(200);
+    expect((unchanged.body as { name: string }).name).toBe("Matière SUBJ-OWN");
+    const auditAfter = await db.select().from(auditEvents).where(eq(auditEvents.targetId, ownId));
+    expect(auditAfter).toHaveLength(auditBefore.length);
   });
 
   it("returns 400 for a malformed subject id", async () => {

@@ -1,5 +1,5 @@
-# IPA — local deployment stack (ticket 03).
-# PostgreSQL + application API + Formateur web (nginx SPA with same-origin /api proxy).
+# IPA — local deployment stack (tickets 03–04).
+# PostgreSQL + AI parsing engine + application API + Formateur web (nginx SPA with same-origin /api proxy).
 # Configuration comes from .env (copy .env.example and fill it in) — no secrets in this file.
 
 name: ipa
@@ -21,6 +21,24 @@ services:
       retries: 12
       start_period: 10s
 
+  ai-engine:
+    build:
+      context: .
+      dockerfile: services/ai-engine/Dockerfile
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
   api:
     build:
       context: .
@@ -28,6 +46,8 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      ai-engine:
         condition: service_healthy
     environment:
       NODE_ENV: production
@@ -38,6 +58,11 @@ services:
       SEED_FORMATEUR_NAME: ${SEED_FORMATEUR_NAME:?set SEED_FORMATEUR_NAME in .env}
       SEED_FORMATEUR_USERNAME: ${SEED_FORMATEUR_USERNAME:?set SEED_FORMATEUR_USERNAME in .env}
       SEED_FORMATEUR_PASSWORD: ${SEED_FORMATEUR_PASSWORD:?set SEED_FORMATEUR_PASSWORD in .env}
+      STORAGE_ROOT: /repo/storage
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
+      MAX_PAGES: ${MAX_PAGES:?set MAX_PAGES in .env}
+      AI_ENGINE_URL: http://ai-engine:8000
+      AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-30000}
     volumes:
       # Original curriculum documents — outside the web root, persisted across rebuilds.
       - sourcedata:/repo/storage

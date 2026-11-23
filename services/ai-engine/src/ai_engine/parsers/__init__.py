@@ -21,17 +21,21 @@ def source_kind(path: Path) -> SourceKind:
     return kind
 
 
-def _parse_sync(kind: SourceKind, path: Path) -> ParsedDocument:
+def _parse_sync(
+    kind: SourceKind, path: Path, *, max_pages: int | None = None
+) -> ParsedDocument:
     if kind == SourceKind.PDF:
-        return parse_pdf(path)
+        return parse_pdf(path, max_pages=max_pages)
     if kind == SourceKind.DOCX:
         return parse_docx(path)
     return parse_xlsx(path)
 
 
-async def parse_document(path: Path) -> ParsedDocument:
+async def parse_document(path: Path, *, max_pages: int | None = None) -> ParsedDocument:
     """CPU-bound parsing runs in the worker pool, never blocking the event loop."""
-    return await asyncio.to_thread(_parse_sync, source_kind(path), path)
+    return await asyncio.to_thread(
+        _parse_sync, source_kind(path), path, max_pages=max_pages
+    )
 
 
 __all__ = ["parse_document", "parse_docx", "parse_pdf", "parse_xlsx", "source_kind"]

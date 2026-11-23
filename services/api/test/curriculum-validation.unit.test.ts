@@ -238,4 +238,64 @@ describe("validateCurriculumProposal", () => {
 
     expect(canApproveCurriculum(report)).toBe(true);
   });
+
+  it("ne lève jamais un blocage déterministe avec une simple résolution textuelle", () => {
+    const proposal = validProposal();
+    proposal.approvedTotalsHours = 120;
+    const report = validateCurriculumProposal(proposal);
+    const mismatch = report.issues.find((issue) => issue.code === "total_hours_mismatch");
+    if (!mismatch) throw new Error("blocage de durée attendu");
+
+    mismatch.resolution = {
+      decision: "C'est bon, validé oralement.",
+      decidedBy: "44444444-4444-4444-8444-444444444444",
+      decidedAt: "2026-11-18T12:00:00.000Z",
+    };
+
+    expect(canApproveCurriculum(report)).toBe(false);
+  });
+
+  it("lève le blocage après correction des données et revalidation", () => {
+    const proposal = validProposal();
+    proposal.approvedTotalsHours = 120;
+    expect(canApproveCurriculum(validateCurriculumProposal(proposal))).toBe(false);
+
+    proposal.approvedTotalsHours = 100;
+    const revalidated = validateCurriculumProposal(proposal);
+    expect(revalidated.issues).toEqual([]);
+    expect(canApproveCurriculum(revalidated)).toBe(true);
+  });
+
+  it("émet untraceable_competency_code pour un code sans source officielle", () => {
+    const proposal = validProposal();
+    const firstSequence = proposal.sequences[0];
+    if (!firstSequence) throw new Error("fixture: séquence manquante");
+    firstSequence.competencyCodes = [{ value: "C-INCONNU", references: [reference("page 9")] }];
+
+    const report = validateCurriculumProposal(proposal);
+
+    expect(report.issues).toEqual([
+      expect.objectContaining({
+        code: "untraceable_competency_code",
+        severity: "blocking",
+        fieldPath: "sequences[0].competencyCodes[0]",
+        references: [reference("page 9")],
+      }),
+    ]);
+    expect(canApproveCurriculum(report)).toBe(false);
+  });
+
+  it("ne marque pas un code défini par le formateur comme compétence officielle non traçable", () => {
+    const proposal = validProposal();
+    const firstSequence = proposal.sequences[0];
+    const competency = proposal.competencies[0];
+    if (!firstSequence || !competency) throw new Error("fixture incomplète");
+    firstSequence.competencyCodes = [{ value: "C-LOCAL", references: [] }];
+    competency.code = { value: "C-LOCAL", references: [] };
+    competency.origin = "instructor_defined";
+
+    const report = validateCurriculumProposal(proposal);
+
+    expect(report.issues.some((issue) => issue.code === "untraceable_competency_code")).toBe(false);
+  });
 });

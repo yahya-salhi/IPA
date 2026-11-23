@@ -34,6 +34,8 @@ COPY --from=build /repo/packages/contracts/dist packages/contracts/dist
 COPY --from=build /repo/services/api/dist services/api/dist
 COPY database/migrations database/migrations
 
+RUN mkdir -p /repo/storage/sources && chown -R node:node /repo/storage
+
 USER node
 EXPOSE 3000
 # Startup order: idempotent migrate + seed (SEED_FORMATEUR_* env), then serve.

@@ -12,26 +12,43 @@ def _escape_pdf_text(value: str) -> str:
 
 def write_minimal_pdf(path: Path, lines: list[str]) -> Path:
     """Writes a one-page PDF with Helvetica text using raw PDF syntax (no extra dependency)."""
-    operators = (
-        "BT /F1 12 Tf 50 750 Td 14 TL "
-        + " ".join(f"({_escape_pdf_text(line)}) Tj T*" for line in lines)
-        + " ET"
-    )
-    stream = operators.encode("latin-1")
-    objects = [
+    return write_multipage_pdf(path, [lines])
+
+
+def write_multipage_pdf(path: Path, pages: list[list[str]]) -> Path:
+    """Writes a multi-page PDF with Helvetica text using raw PDF syntax (no extra dependency)."""
+    if not pages:
+        pages = [[]]
+    page_count = len(pages)
+    # Object 1: Catalog, Object 2: Pages, Object 3: Font F1, then 2 objects per page (Page + Stream)
+    page_obj_ids = [4 + i * 2 for i in range(page_count)]
+    kids = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+    objects: list[bytes] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
-        ),
-        b"<< /Length "
-        + str(len(stream)).encode("ascii")
-        + b" >>\nstream\n"
-        + stream
-        + b"\nendstream",
+        f"<< /Type /Pages /Kids [{kids}] /Count {page_count} >>".encode("ascii"),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
+    for index, lines in enumerate(pages):
+        page_id = 4 + index * 2
+        stream_id = page_id + 1
+        operators = (
+            "BT /F1 12 Tf 50 750 Td 14 TL "
+            + " ".join(f"({_escape_pdf_text(line)}) Tj T*" for line in lines)
+            + " ET"
+        )
+        stream = operators.encode("latin-1")
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {stream_id} 0 R >>".encode("ascii")
+        )
+        objects.append(
+            b"<< /Length "
+            + str(len(stream)).encode("ascii")
+            + b" >>\nstream\n"
+            + stream
+            + b"\nendstream"
+        )
+
     output = bytearray(b"%PDF-1.4\n")
     offsets: list[int] = []
     for number, body in enumerate(objects, start=1):

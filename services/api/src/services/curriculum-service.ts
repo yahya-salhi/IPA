@@ -1,10 +1,10 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   curriculumProposalSchema,
   type CurriculumIssue,
   type CurriculumProposal,
   type ExtractedConflictValue,
-  type IssueResolution,
   type ProvenanceReference,
   type SourceCategory,
 } from "@ipa/contracts";
@@ -22,14 +22,30 @@ import {
   sequences,
   sourceDocumentVersions,
   sourceDocuments,
+  subjects,
 } from "../db/schema.js";
 import {
-  canApproveCurriculum,
+  ALWAYS_BLOCKING_EXTRACTION_CODES,
+  EXTRACTION_ISSUE_CODES,
+  RESOLVABLE_ISSUE_CODES,
   validateCurriculumProposal,
 } from "../domain/curriculum-validation.js";
+import { AppError, conflictError, forbiddenError, validationError } from "../http/errors.js";
+import {
+  assertIssueAccess,
+  assertSourceAccess,
+  assertVersionAccess,
+  type DbExecutor,
+} from "./subject-access.js";
 
 type SourceDocumentRow = typeof sourceDocuments.$inferSelect;
 type SourceVersionRow = typeof sourceDocumentVersions.$inferSelect;
+type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+export interface ConcurrencyHooks {
+  afterLock?: () => Promise<void>;
+  afterValidation?: () => Promise<void>;
+}
 
 export interface CreateSourceDocumentInput {
   subjectId: string;
@@ -65,16 +81,64 @@ export interface CurriculumVersionSummary {
   versionNumber: number;
   status: string;
   sourceSetHash: string;
+  revisionId: string;
+  validatedRevisionId: string | null;
+  staleRevision: boolean;
   approvedBy: string | null;
   approvedAt: string | null;
 }
 
+export interface SourceSetHashEntry {
+  id: string;
+  category: SourceCategory;
+  versionId: string;
+  versionNumber: number;
+  sha256: string | null;
+}
+
+export interface ExtractedDocumentVersionUpdate {
+  versionId: string;
+  parserVersion: string;
+  hasBlockingWarnings: boolean;
+}
+
 export type StoredCurriculumIssue = CurriculumIssue & { id: string };
+
+const ALLOWED_CORRECTION_PATTERNS: readonly RegExp[] = [
+  /^modules\[\d+\]\.(code|title|plannedHours)$/,
+  /^sequences\[\d+\]\.(code|moduleCode|title|plannedHours)$/,
+  /^sequences\[\d+\]\.objectives\[\d+\]$/,
+  /^sequences\[\d+\]\.competencyCodes\[\d+\]$/,
+  /^sequences\[\d+\]\.seances\[\d+\]\.(title|plannedMinutes)$/,
+  /^competencies\[\d+\]\.(code|description)$/,
+  /^evaluationCriteria\[\d+\]\.(code|description)$/,
+  /^approvedTotalsHours$/,
+];
+
+const BANNED_PATH_TOKENS = new Set(["__proto__", "constructor", "prototype"]);
 
 function requireFirst<T>(rows: T[], label: string): T {
   const row = rows[0];
   if (!row) throw new Error(`${label} : aucune ligne retournée.`);
   return row;
+}
+
+function invalidCorrectionPathError(fieldPath: string): AppError {
+  const message = `Chemin de correction invalide : ${fieldPath}`;
+  return new AppError(400, "VALIDATION_FAILED", message, [{ field: "fieldPath", message }]);
+}
+
+/** Canonical deterministic source-set identity ordered by source document ID. */
+export function computeSourceSetHashFromRecords(entries: readonly SourceSetHashEntry[]): string {
+  if (entries.length === 0) return "";
+  const sorted = [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const payload = sorted
+    .map(
+      (entry) =>
+        `${entry.id}:${entry.category}:${entry.versionId}:${entry.versionNumber}:${entry.sha256 ?? ""}`,
+    )
+    .join("\n");
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 function toDocumentRecord(
@@ -89,7 +153,7 @@ function toDocumentRecord(
     originalFilename: document.originalFilename,
     mimeType: document.mimeType,
     sizeBytes: document.sizeBytes,
-    sha256: document.sha256,
+    sha256: version.sha256 ?? document.sha256,
     storageKey: version.storageKey,
     versionNumber: version.versionNumber,
     parserVersion: version.parserVersion,
@@ -98,12 +162,107 @@ function toDocumentRecord(
   };
 }
 
+/** Acquires the top-level subject lock (lock order: subjects -> source_documents -> curriculum_versions). */
+async function lockSubjectForUpdate(
+  tx: Transaction,
+  subjectId: string,
+  actorId: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: subjects.id, createdBy: subjects.createdBy })
+    .from(subjects)
+    .where(eq(subjects.id, subjectId))
+    .for("update");
+  const subject = rows[0];
+  if (!subject || subject.createdBy !== actorId) {
+    throw forbiddenError();
+  }
+}
+
+async function loadLatestSourceRecords(
+  dbOrTx: DbExecutor,
+  subjectId: string,
+): Promise<SourceDocumentRecord[]> {
+  const documents = await dbOrTx
+    .select()
+    .from(sourceDocuments)
+    .where(eq(sourceDocuments.subjectId, subjectId))
+    .orderBy(asc(sourceDocuments.createdAt), asc(sourceDocuments.id));
+  if (documents.length === 0) return [];
+
+  const versions = await dbOrTx
+    .select()
+    .from(sourceDocumentVersions)
+    .where(
+      inArray(
+        sourceDocumentVersions.documentId,
+        documents.map((document) => document.id),
+      ),
+    );
+  return documents.map((document) => {
+    const latest = versions
+      .filter((version) => version.documentId === document.id)
+      .reduce<SourceVersionRow | undefined>(
+        (current, version) =>
+          !current || version.versionNumber > current.versionNumber ? version : current,
+        undefined,
+      );
+    if (!latest) throw new Error(`Version manquante pour le document ${document.id}.`);
+    return toDocumentRecord(document, latest);
+  });
+}
+
+export async function computeCurrentSourceSetHash(
+  dbOrTx: DbExecutor,
+  subjectId: string,
+): Promise<string> {
+  const records = await loadLatestSourceRecords(dbOrTx, subjectId);
+  return computeSourceSetHashFromRecords(records);
+}
+
+/** Marks every draft curriculum version for a subject stale while keeping its original sourceSetHash. */
+async function invalidateSubjectDrafts(tx: Transaction, subjectId: string): Promise<void> {
+  const drafts = await tx
+    .select({ id: curriculumVersions.id })
+    .from(curriculumVersions)
+    .where(and(eq(curriculumVersions.subjectId, subjectId), eq(curriculumVersions.status, "draft")))
+    .orderBy(asc(curriculumVersions.id))
+    .for("update");
+  if (drafts.length === 0) return;
+
+  const draftIds = drafts.map((draft) => draft.id);
+  const updated = await tx
+    .update(curriculumVersions)
+    .set({
+      staleRevision: true,
+      revisionId: sql`gen_random_uuid()`,
+      validatedRevisionId: null,
+      updatedAt: sql`now()`,
+    })
+    .where(and(inArray(curriculumVersions.id, draftIds), eq(curriculumVersions.status, "draft")))
+    .returning({ id: curriculumVersions.id });
+  if (updated.length !== draftIds.length) {
+    throw conflictError("Conflit d'état lors de l'invalidation des brouillons de curriculum.");
+  }
+
+  await tx
+    .update(curriculumIssues)
+    .set({ supersededAt: sql`now()`, updatedAt: sql`now()` })
+    .where(
+      and(
+        inArray(curriculumIssues.curriculumVersionId, draftIds),
+        isNull(curriculumIssues.supersededAt),
+      ),
+    );
+}
+
 /** Stores an immutable source document with its first storage version (spec4 §3.2). */
 export async function createSourceDocument(
   db: Db,
   input: CreateSourceDocumentInput,
 ): Promise<SourceDocumentRecord> {
   return db.transaction(async (tx) => {
+    await lockSubjectForUpdate(tx, input.subjectId, input.uploadedBy);
     const document = requireFirst(
       await tx
         .insert(sourceDocuments)
@@ -127,10 +286,28 @@ export async function createSourceDocument(
           documentId: document.id,
           versionNumber: 1,
           storageKey: input.storageKey,
+          sha256: input.sha256,
         })
         .returning(),
       "version du document source",
     );
+
+    await invalidateSubjectDrafts(tx, input.subjectId);
+
+    await tx.insert(auditEvents).values({
+      actorId: input.uploadedBy,
+      action: "source_document_uploaded",
+      targetType: "source_document",
+      targetId: document.id,
+      metadata: {
+        subjectId: input.subjectId,
+        sha256: input.sha256,
+        category: input.category,
+        originalFilename: input.originalFilename,
+        versionNumber: version.versionNumber,
+        versionId: version.id,
+      },
+    });
     return toDocumentRecord(document, version);
   });
 }
@@ -140,33 +317,7 @@ export async function listSourceDocuments(
   db: Db,
   subjectId: string,
 ): Promise<SourceDocumentRecord[]> {
-  const documents = await db
-    .select()
-    .from(sourceDocuments)
-    .where(eq(sourceDocuments.subjectId, subjectId))
-    .orderBy(sourceDocuments.createdAt);
-  if (documents.length === 0) return [];
-
-  const versions = await db
-    .select()
-    .from(sourceDocumentVersions)
-    .where(
-      inArray(
-        sourceDocumentVersions.documentId,
-        documents.map((document) => document.id),
-      ),
-    );
-  return documents.map((document) => {
-    const latest = versions
-      .filter((version) => version.documentId === document.id)
-      .reduce<SourceVersionRow | undefined>(
-        (current, version) =>
-          !current || version.versionNumber > current.versionNumber ? version : current,
-        undefined,
-      );
-    if (!latest) throw new Error(`Version manquante pour le document ${document.id}.`);
-    return toDocumentRecord(document, latest);
-  });
+  return loadLatestSourceRecords(db, subjectId);
 }
 
 function collectReferences(
@@ -179,6 +330,135 @@ function collectReferences(
   }
 }
 
+/** Rebuilds the normalized rows from the authoritative proposal snapshot. */
+async function persistNormalizedProposal(
+  tx: Transaction,
+  versionId: string,
+  proposal: CurriculumProposal,
+): Promise<void> {
+  await tx
+    .delete(curriculumSourceLinks)
+    .where(eq(curriculumSourceLinks.curriculumVersionId, versionId));
+  await tx.delete(modules).where(eq(modules.curriculumVersionId, versionId));
+  await tx.delete(competencies).where(eq(competencies.curriculumVersionId, versionId));
+  await tx.delete(evaluationCriteria).where(eq(evaluationCriteria.curriculumVersionId, versionId));
+
+  const links: Array<{ fieldPath: string; reference: ProvenanceReference }> = [];
+  const moduleIds = new Map<string, string>();
+  for (const [index, module] of proposal.modules.entries()) {
+    const row = requireFirst(
+      await tx
+        .insert(modules)
+        .values({
+          curriculumVersionId: versionId,
+          code: module.code.value,
+          title: module.title.value,
+          plannedHours: module.plannedHours.value,
+          sortOrder: index,
+        })
+        .returning({ id: modules.id }),
+      "module",
+    );
+    moduleIds.set(module.code.value, row.id);
+    collectReferences(links, `modules[${index}].code`, module.code.references);
+    collectReferences(links, `modules[${index}].title`, module.title.references);
+    collectReferences(links, `modules[${index}].plannedHours`, module.plannedHours.references);
+  }
+
+  for (const [index, sequence] of proposal.sequences.entries()) {
+    const moduleId = moduleIds.get(sequence.moduleCode.value);
+    if (!moduleId) continue;
+    const row = requireFirst(
+      await tx
+        .insert(sequences)
+        .values({
+          moduleId,
+          code: sequence.code.value,
+          title: sequence.title.value,
+          plannedHours: sequence.plannedHours.value,
+          sortOrder: index,
+        })
+        .returning({ id: sequences.id }),
+      "séquence",
+    );
+    collectReferences(links, `sequences[${index}].code`, sequence.code.references);
+    collectReferences(links, `sequences[${index}].moduleCode`, sequence.moduleCode.references);
+    collectReferences(links, `sequences[${index}].title`, sequence.title.references);
+    collectReferences(links, `sequences[${index}].plannedHours`, sequence.plannedHours.references);
+    for (const [objectiveIndex, objective] of sequence.objectives.entries()) {
+      collectReferences(
+        links,
+        `sequences[${index}].objectives[${objectiveIndex}]`,
+        objective.references,
+      );
+    }
+    for (const [codeIndex, code] of sequence.competencyCodes.entries()) {
+      collectReferences(
+        links,
+        `sequences[${index}].competencyCodes[${codeIndex}]`,
+        code.references,
+      );
+    }
+    for (const [seanceIndex, seance] of sequence.seances.entries()) {
+      await tx.insert(seances).values({
+        sequenceId: row.id,
+        title: seance.title.value,
+        plannedMinutes: seance.plannedMinutes.value,
+        sortOrder: seanceIndex,
+      });
+      collectReferences(
+        links,
+        `sequences[${index}].seances[${seanceIndex}].title`,
+        seance.title.references,
+      );
+      collectReferences(
+        links,
+        `sequences[${index}].seances[${seanceIndex}].plannedMinutes`,
+        seance.plannedMinutes.references,
+      );
+    }
+  }
+
+  for (const [index, competency] of proposal.competencies.entries()) {
+    await tx.insert(competencies).values({
+      curriculumVersionId: versionId,
+      subjectId: proposal.subjectId,
+      code: competency.code.value,
+      description: competency.description.value,
+      origin: competency.origin,
+    });
+    collectReferences(links, `competencies[${index}].code`, competency.code.references);
+    collectReferences(
+      links,
+      `competencies[${index}].description`,
+      competency.description.references,
+    );
+  }
+  for (const [index, criterion] of proposal.evaluationCriteria.entries()) {
+    await tx.insert(evaluationCriteria).values({
+      curriculumVersionId: versionId,
+      code: criterion.code.value,
+      description: criterion.description.value,
+    });
+    collectReferences(links, `evaluationCriteria[${index}].code`, criterion.code.references);
+    collectReferences(
+      links,
+      `evaluationCriteria[${index}].description`,
+      criterion.description.references,
+    );
+  }
+  if (links.length > 0) {
+    await tx.insert(curriculumSourceLinks).values(
+      links.map((link) => ({
+        curriculumVersionId: versionId,
+        fieldPath: link.fieldPath,
+        documentVersionId: link.reference.documentVersionId,
+        location: link.reference.location,
+      })),
+    );
+  }
+}
+
 /** Persists an extracted proposal as a versioned draft with provenance and review issues. */
 export async function createCurriculumDraft(
   db: Db,
@@ -186,12 +466,23 @@ export async function createCurriculumDraft(
     proposal: CurriculumProposal;
     sourceSetHash?: string;
     extraIssues?: CurriculumIssue[];
+    actorId: string;
+    extractedDocumentVersions?: readonly ExtractedDocumentVersionUpdate[];
   },
 ): Promise<{ id: string; versionNumber: number }> {
-  const proposal = input.proposal;
+  const proposal = curriculumProposalSchema.parse(input.proposal);
   const report = validateCurriculumProposal(proposal);
+  const revisionId = randomUUID();
 
   return db.transaction(async (tx) => {
+    await lockSubjectForUpdate(tx, proposal.subjectId, input.actorId);
+    const currentSourceSetHash = await computeCurrentSourceSetHash(tx, proposal.subjectId);
+    const sourceSetHash = input.sourceSetHash ?? currentSourceSetHash;
+    const sourceMismatch =
+      input.sourceSetHash !== undefined &&
+      currentSourceSetHash !== "" &&
+      input.sourceSetHash !== currentSourceSetHash;
+
     const current = await tx
       .select({
         value: sql<number>`coalesce(max(${curriculumVersions.versionNumber}), 0)`,
@@ -206,132 +497,30 @@ export async function createCurriculumDraft(
           subjectId: proposal.subjectId,
           versionNumber,
           status: "draft",
-          sourceSetHash: input.sourceSetHash ?? "",
+          sourceSetHash,
+          revisionId,
+          validatedRevisionId: sourceMismatch ? null : revisionId,
+          staleRevision: sourceMismatch,
           proposalJson: proposal,
         })
-        .returning({ id: curriculumVersions.id }),
+        .returning({ id: curriculumVersions.id, revisionId: curriculumVersions.revisionId }),
       "version de curriculum",
     );
 
-    const links: Array<{ fieldPath: string; reference: ProvenanceReference }> = [];
-    const moduleIds = new Map<string, string>();
-    for (const [index, module] of proposal.modules.entries()) {
-      const row = requireFirst(
-        await tx
-          .insert(modules)
-          .values({
-            curriculumVersionId: version.id,
-            code: module.code.value,
-            title: module.title.value,
-            plannedHours: module.plannedHours.value,
-            sortOrder: index,
-          })
-          .returning({ id: modules.id }),
-        "module",
-      );
-      moduleIds.set(module.code.value, row.id);
-      collectReferences(links, `modules[${index}].code`, module.code.references);
-      collectReferences(links, `modules[${index}].title`, module.title.references);
-      collectReferences(links, `modules[${index}].plannedHours`, module.plannedHours.references);
-    }
+    await persistNormalizedProposal(tx, version.id, proposal);
 
-    for (const [index, sequence] of proposal.sequences.entries()) {
-      const moduleId = moduleIds.get(sequence.moduleCode.value);
-      // Sequences pointing at an unknown module stay unattached; the validation
-      // issue records the block so the Formateur can correct it during review.
-      if (!moduleId) continue;
-      const row = requireFirst(
+    if (input.extractedDocumentVersions) {
+      for (const item of input.extractedDocumentVersions) {
         await tx
-          .insert(sequences)
-          .values({
-            moduleId,
-            code: sequence.code.value,
-            title: sequence.title.value,
-            plannedHours: sequence.plannedHours.value,
-            sortOrder: index,
+          .update(sourceDocumentVersions)
+          .set({
+            parserVersion: item.parserVersion,
+            extractionStatus: item.hasBlockingWarnings ? "flagged" : "extracted",
+            extractedAt: sql`now()`,
+            updatedAt: sql`now()`,
           })
-          .returning({ id: sequences.id }),
-        "séquence",
-      );
-      collectReferences(links, `sequences[${index}].code`, sequence.code.references);
-      collectReferences(links, `sequences[${index}].moduleCode`, sequence.moduleCode.references);
-      collectReferences(links, `sequences[${index}].title`, sequence.title.references);
-      collectReferences(
-        links,
-        `sequences[${index}].plannedHours`,
-        sequence.plannedHours.references,
-      );
-      for (const [objectiveIndex, objective] of sequence.objectives.entries()) {
-        collectReferences(
-          links,
-          `sequences[${index}].objectives[${objectiveIndex}]`,
-          objective.references,
-        );
+          .where(eq(sourceDocumentVersions.id, item.versionId));
       }
-      for (const [codeIndex, code] of sequence.competencyCodes.entries()) {
-        collectReferences(
-          links,
-          `sequences[${index}].competencyCodes[${codeIndex}]`,
-          code.references,
-        );
-      }
-      for (const [seanceIndex, seance] of sequence.seances.entries()) {
-        await tx.insert(seances).values({
-          sequenceId: row.id,
-          title: seance.title.value,
-          plannedMinutes: seance.plannedMinutes.value,
-          sortOrder: seanceIndex,
-        });
-        collectReferences(
-          links,
-          `sequences[${index}].seances[${seanceIndex}].title`,
-          seance.title.references,
-        );
-        collectReferences(
-          links,
-          `sequences[${index}].seances[${seanceIndex}].plannedMinutes`,
-          seance.plannedMinutes.references,
-        );
-      }
-    }
-
-    for (const [index, competency] of proposal.competencies.entries()) {
-      await tx.insert(competencies).values({
-        curriculumVersionId: version.id,
-        subjectId: proposal.subjectId,
-        code: competency.code.value,
-        description: competency.description.value,
-        origin: competency.origin,
-      });
-      collectReferences(links, `competencies[${index}].code`, competency.code.references);
-      collectReferences(
-        links,
-        `competencies[${index}].description`,
-        competency.description.references,
-      );
-    }
-    for (const [index, criterion] of proposal.evaluationCriteria.entries()) {
-      await tx.insert(evaluationCriteria).values({
-        curriculumVersionId: version.id,
-        code: criterion.code.value,
-        description: criterion.description.value,
-      });
-      collectReferences(links, `evaluationCriteria[${index}].code`, criterion.code.references);
-      collectReferences(
-        links,
-        `evaluationCriteria[${index}].description`,
-        criterion.description.references,
-      );
-    }
-    if (links.length > 0) {
-      await tx.insert(curriculumSourceLinks).values(
-        links.map((link) => ({
-          curriculumVersionId: version.id,
-          fieldPath: link.fieldPath,
-          documentVersionId: link.reference.documentVersionId,
-          location: link.reference.location,
-        })),
-      );
     }
 
     const conflictValues = new Map<string, ExtractedConflictValue[]>(
@@ -342,6 +531,7 @@ export async function createCurriculumDraft(
       await tx.insert(curriculumIssues).values(
         issues.map((issue) => ({
           curriculumVersionId: version.id,
+          revisionId: version.revisionId,
           code: issue.code,
           severity: issue.severity,
           fieldPath: issue.fieldPath,
@@ -353,6 +543,18 @@ export async function createCurriculumDraft(
       );
     }
 
+    await tx.insert(auditEvents).values({
+      actorId: input.actorId,
+      action: "curriculum_draft_created",
+      targetType: "curriculum_version",
+      targetId: version.id,
+      metadata: {
+        subjectId: proposal.subjectId,
+        versionNumber,
+        revisionId: version.revisionId,
+        sourceSetHash,
+      },
+    });
     return { id: version.id, versionNumber };
   });
 }
@@ -368,6 +570,9 @@ export async function getCurriculumVersion(
       versionNumber: curriculumVersions.versionNumber,
       status: curriculumVersions.status,
       sourceSetHash: curriculumVersions.sourceSetHash,
+      revisionId: curriculumVersions.revisionId,
+      validatedRevisionId: curriculumVersions.validatedRevisionId,
+      staleRevision: curriculumVersions.staleRevision,
       approvedBy: curriculumVersions.approvedBy,
       approvedAt: curriculumVersions.approvedAt,
     })
@@ -381,17 +586,8 @@ export async function getCurriculumVersion(
   };
 }
 
-export async function listCurriculumIssues(
-  db: Db,
-  versionId: string,
-): Promise<StoredCurriculumIssue[]> {
-  const rows = await db
-    .select()
-    .from(curriculumIssues)
-    .where(eq(curriculumIssues.curriculumVersionId, versionId))
-    .orderBy(curriculumIssues.fieldPath);
-  return rows.map((row) => ({
-    id: row.id,
+function issueFromRow(row: typeof curriculumIssues.$inferSelect): CurriculumIssue {
+  return {
     code: row.code,
     severity: row.severity,
     fieldPath: row.fieldPath,
@@ -399,24 +595,90 @@ export async function listCurriculumIssues(
     references: row.references,
     competingReferences: row.competingReferences,
     ...(row.resolution ? { resolution: row.resolution } : {}),
-  }));
+  };
 }
 
-/** Records the Formateur's documented decision on an issue (spec4 §3.3). */
+export async function listCurriculumIssues(
+  db: Db,
+  versionId: string,
+): Promise<StoredCurriculumIssue[]> {
+  const rows = await db
+    .select()
+    .from(curriculumIssues)
+    .where(
+      and(
+        eq(curriculumIssues.curriculumVersionId, versionId),
+        isNull(curriculumIssues.supersededAt),
+      ),
+    )
+    .orderBy(curriculumIssues.fieldPath);
+  return rows.map((row) => ({ id: row.id, ...issueFromRow(row) }));
+}
+
+/** Records a documented decision on a current draft revision issue (spec4 §3.3). */
 export async function resolveCurriculumIssue(
   db: Db,
   input: { issueId: string; decision: string; decidedBy: string },
 ): Promise<void> {
-  // The decision timestamp belongs to the Formateur's act, not to an audit row.
-  const resolution: IssueResolution = {
-    decision: input.decision,
-    decidedBy: input.decidedBy,
-    decidedAt: new Date().toISOString(),
-  };
-  await db
-    .update(curriculumIssues)
-    .set({ resolution, updatedAt: new Date() })
-    .where(eq(curriculumIssues.id, input.issueId));
+  const { subjectId, versionId } = await assertIssueAccess(db, input.decidedBy, input.issueId);
+  await db.transaction(async (tx) => {
+    await lockSubjectForUpdate(tx, subjectId, input.decidedBy);
+    const versionRows = await tx
+      .select()
+      .from(curriculumVersions)
+      .where(eq(curriculumVersions.id, versionId))
+      .for("update");
+    const version = versionRows[0];
+    if (!version) throw forbiddenError();
+    if (version.status !== "draft") {
+      throw conflictError("Seul un brouillon de curriculum peut être modifié.");
+    }
+    if (version.staleRevision || version.validatedRevisionId !== version.revisionId) {
+      throw conflictError("Ce brouillon est obsolète : réextraire les sources avant de résoudre.");
+    }
+
+    const issueRows = await tx
+      .select()
+      .from(curriculumIssues)
+      .where(eq(curriculumIssues.id, input.issueId))
+      .for("update");
+    const issue = issueRows[0];
+    if (!issue) throw forbiddenError();
+    if (issue.supersededAt !== null || issue.revisionId !== version.revisionId) {
+      throw conflictError("Ce signalement n'appartient plus à la révision courante.");
+    }
+
+    const updated = await tx
+      .update(curriculumIssues)
+      .set({
+        resolution: sql`jsonb_build_object('decision', ${input.decision}::text, 'decidedBy', ${input.decidedBy}::text, 'decidedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))`,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(curriculumIssues.id, issue.id),
+          isNull(curriculumIssues.supersededAt),
+          eq(curriculumIssues.revisionId, version.revisionId),
+        ),
+      )
+      .returning({ id: curriculumIssues.id });
+    if (updated.length !== 1) {
+      throw conflictError("Ce signalement a été modifié simultanément.");
+    }
+
+    await tx.insert(auditEvents).values({
+      actorId: input.decidedBy,
+      action: "curriculum_issue_resolved",
+      targetType: "curriculum_issue",
+      targetId: issue.id,
+      metadata: {
+        subjectId,
+        curriculumVersionId: issue.curriculumVersionId,
+        revisionId: version.revisionId,
+        decision: input.decision,
+      },
+    });
+  });
 }
 
 export class CurriculumApprovalBlockedError extends Error {
@@ -429,91 +691,288 @@ export class CurriculumApprovalBlockedError extends Error {
   }
 }
 
-/** Approves a version only when every blocking issue has a documented resolution. */
+export class CurriculumApprovalStaleError extends Error {
+  constructor(message = "La validation n'est plus à jour pour cette révision du curriculum.") {
+    super(message);
+    this.name = "CurriculumApprovalStaleError";
+  }
+}
+
+function versionSummary(row: typeof curriculumVersions.$inferSelect): CurriculumVersionSummary {
+  return {
+    id: row.id,
+    subjectId: row.subjectId,
+    versionNumber: row.versionNumber,
+    status: row.status,
+    sourceSetHash: row.sourceSetHash,
+    revisionId: row.revisionId,
+    validatedRevisionId: row.validatedRevisionId,
+    staleRevision: row.staleRevision,
+    approvedBy: row.approvedBy,
+    approvedAt: row.approvedAt?.toISOString() ?? null,
+  };
+}
+
+type RejectionCategory =
+  | "version_superseded"
+  | "stale_revision"
+  | "source_set_mismatch"
+  | "invalid_snapshot"
+  | "blocking_issues"
+  | "concurrent_modification";
+
+type ApprovalResult =
+  | { ok: true; summary: CurriculumVersionSummary }
+  | { ok: false; error: CurriculumApprovalBlockedError | CurriculumApprovalStaleError };
+
+function collectApprovalBlockers(
+  recomputedIssues: readonly CurriculumIssue[],
+  currentIssues: readonly (typeof curriculumIssues.$inferSelect)[],
+): CurriculumIssue[] {
+  const resolutions = new Map(
+    currentIssues
+      .filter((row) => RESOLVABLE_ISSUE_CODES.has(row.code) && row.resolution !== null)
+      .map((row) => [`${row.code}:${row.fieldPath}`, row.resolution]),
+  );
+
+  const blockers = new Map<string, CurriculumIssue>();
+  for (const issue of recomputedIssues) {
+    if (issue.severity !== "blocking") continue;
+    if (
+      RESOLVABLE_ISSUE_CODES.has(issue.code) &&
+      resolutions.has(`${issue.code}:${issue.fieldPath}`)
+    ) {
+      continue;
+    }
+    blockers.set(`${issue.code}:${issue.fieldPath}`, issue);
+  }
+  for (const row of currentIssues) {
+    const isBlocking =
+      row.severity === "blocking" || ALWAYS_BLOCKING_EXTRACTION_CODES.has(row.code);
+    if (!isBlocking) continue;
+    if (RESOLVABLE_ISSUE_CODES.has(row.code) && row.resolution !== null) continue;
+    blockers.set(`${row.code}:${row.fieldPath}`, issueFromRow(row));
+  }
+  return Array.from(blockers.values());
+}
+
+/**
+ * Approves only the current, non-stale canonical draft revision after locking the
+ * subject and version rows, verifying source-set identity, and recomputing validation.
+ * Rejection audit events commit inside the same transaction without mutating curriculum rows.
+ */
 export async function approveCurriculumVersion(
   db: Db,
   input: { versionId: string; actorId: string; note?: string },
+  hooks?: ConcurrencyHooks,
 ): Promise<CurriculumVersionSummary> {
-  return db.transaction(async (tx) => {
-    const rows = await tx
+  const subjectId = await assertVersionAccess(db, input.actorId, input.versionId);
+
+  const result = await db.transaction(async (tx): Promise<ApprovalResult> => {
+    await lockSubjectForUpdate(tx, subjectId, input.actorId);
+    const versionRows = await tx
       .select()
       .from(curriculumVersions)
-      .where(eq(curriculumVersions.id, input.versionId));
-    const version = requireFirst(rows, "version de curriculum");
+      .where(eq(curriculumVersions.id, input.versionId))
+      .for("update");
+    const version = versionRows[0];
+    if (!version) throw forbiddenError();
+    if (hooks?.afterLock) await hooks.afterLock();
     if (version.status === "approved") {
-      return {
-        id: version.id,
-        subjectId: version.subjectId,
-        versionNumber: version.versionNumber,
-        status: version.status,
-        sourceSetHash: version.sourceSetHash,
-        approvedBy: version.approvedBy,
-        approvedAt: version.approvedAt?.toISOString() ?? null,
-      };
+      return { ok: true, summary: versionSummary(version) };
     }
 
-    const issueRows = await tx
+    const currentSourceSetHash = await computeCurrentSourceSetHash(tx, version.subjectId);
+    const reject = async (
+      rejectionCategory: RejectionCategory,
+      error: CurriculumApprovalBlockedError | CurriculumApprovalStaleError,
+      blockingIssues: readonly CurriculumIssue[] = [],
+    ): Promise<ApprovalResult> => {
+      await tx.insert(auditEvents).values({
+        actorId: input.actorId,
+        action: "curriculum_approval_rejected",
+        targetType: "curriculum_version",
+        targetId: version.id,
+        metadata: {
+          subjectId: version.subjectId,
+          versionNumber: version.versionNumber,
+          revisionId: version.revisionId,
+          validatedRevisionId: version.validatedRevisionId,
+          staleRevision: version.staleRevision,
+          sourceSetHash: version.sourceSetHash,
+          currentSourceSetHash,
+          rejectionCategory,
+          reason: error.message,
+          ...(blockingIssues.length > 0
+            ? {
+                issues: blockingIssues.map((issue) => issue.code),
+                issueDetails: blockingIssues.map((issue) => ({
+                  code: issue.code,
+                  fieldPath: issue.fieldPath,
+                })),
+              }
+            : {}),
+        },
+      });
+      return { ok: false, error };
+    };
+
+    if (version.status === "superseded") {
+      return reject(
+        "version_superseded",
+        new CurriculumApprovalStaleError("Une version remplacée ne peut pas être approuvée."),
+      );
+    }
+    if (version.staleRevision || version.validatedRevisionId !== version.revisionId) {
+      return reject("stale_revision", new CurriculumApprovalStaleError());
+    }
+    if (
+      !version.sourceSetHash ||
+      !currentSourceSetHash ||
+      version.sourceSetHash !== currentSourceSetHash
+    ) {
+      return reject(
+        "source_set_mismatch",
+        new CurriculumApprovalStaleError(
+          "Les documents sources ont changé depuis l'extraction : une réextraction est requise.",
+        ),
+      );
+    }
+
+    const currentIssues = await tx
       .select()
       .from(curriculumIssues)
-      .where(eq(curriculumIssues.curriculumVersionId, version.id));
-    const issues: CurriculumIssue[] = issueRows.map((row) => ({
-      code: row.code,
-      severity: row.severity,
-      fieldPath: row.fieldPath,
-      message: row.message,
-      references: row.references,
-      competingReferences: row.competingReferences,
-      ...(row.resolution ? { resolution: row.resolution } : {}),
-    }));
-    if (!canApproveCurriculum({ issues })) {
-      throw new CurriculumApprovalBlockedError(issues);
+      .where(
+        and(
+          eq(curriculumIssues.curriculumVersionId, version.id),
+          isNull(curriculumIssues.supersededAt),
+        ),
+      );
+    if (currentIssues.some((row) => row.revisionId !== version.revisionId)) {
+      return reject("stale_revision", new CurriculumApprovalStaleError());
     }
 
-    const updated = requireFirst(
-      await tx
-        .update(curriculumVersions)
-        .set({
-          status: "approved",
-          approvedBy: input.actorId,
-          approvedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(curriculumVersions.id, version.id))
-        .returning(),
-      "approbation",
-    );
+    const parsedSnapshot = curriculumProposalSchema.safeParse(version.proposalJson);
+    if (!parsedSnapshot.success) {
+      return reject(
+        "invalid_snapshot",
+        new CurriculumApprovalStaleError(
+          "La proposition de curriculum est incomplète ou obsolète et doit être réextraite.",
+        ),
+      );
+    }
+
+    const recomputed = validateCurriculumProposal(parsedSnapshot.data);
+    const blockingIssues = collectApprovalBlockers(recomputed.issues, currentIssues);
+    if (blockingIssues.length > 0) {
+      return reject(
+        "blocking_issues",
+        new CurriculumApprovalBlockedError(blockingIssues),
+        blockingIssues,
+      );
+    }
+
+    if (hooks?.afterValidation) await hooks.afterValidation();
+
+    const updatedRows = await tx
+      .update(curriculumVersions)
+      .set({
+        status: "approved",
+        approvedBy: input.actorId,
+        approvedAt: sql`now()`,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(curriculumVersions.id, version.id),
+          eq(curriculumVersions.status, "draft"),
+          eq(curriculumVersions.staleRevision, false),
+          eq(curriculumVersions.revisionId, version.revisionId),
+          eq(curriculumVersions.validatedRevisionId, version.revisionId),
+          eq(curriculumVersions.sourceSetHash, currentSourceSetHash),
+        ),
+      )
+      .returning();
+    const updated = updatedRows[0];
+    if (!updated) {
+      return reject("concurrent_modification", new CurriculumApprovalStaleError());
+    }
+
     await tx.insert(auditEvents).values({
       actorId: input.actorId,
       action: "curriculum_approved",
       targetType: "curriculum_version",
       targetId: version.id,
       metadata: {
+        subjectId: version.subjectId,
         versionNumber: version.versionNumber,
+        revisionId: version.revisionId,
+        sourceSetHash: version.sourceSetHash,
         ...(input.note ? { note: input.note } : {}),
       },
     });
-    return {
-      id: updated.id,
-      subjectId: updated.subjectId,
-      versionNumber: updated.versionNumber,
-      status: updated.status,
-      sourceSetHash: updated.sourceSetHash,
-      approvedBy: updated.approvedBy,
-      approvedAt: updated.approvedAt?.toISOString() ?? null,
-    };
+    return { ok: true, summary: versionSummary(updated) };
   });
+
+  if (!result.ok) throw result.error;
+  return result.summary;
 }
 
-function setFieldValue(target: object, fieldPath: string, value: string | number): void {
+function assertAllowedCorrectionPath(fieldPath: string): void {
+  if (!ALLOWED_CORRECTION_PATTERNS.some((pattern) => pattern.test(fieldPath))) {
+    throw invalidCorrectionPathError(fieldPath);
+  }
+}
+
+function setFieldValue(
+  target: CurriculumProposal,
+  fieldPath: string,
+  value: string | number,
+): void {
+  assertAllowedCorrectionPath(fieldPath);
   const tokens = fieldPath.replace(/\[(\d+)\]/g, ".$1").split(".");
+  if (tokens.some((token) => BANNED_PATH_TOKENS.has(token))) {
+    throw invalidCorrectionPathError(fieldPath);
+  }
+
   let current: unknown = target;
   for (const token of tokens.slice(0, -1)) {
-    if (typeof current !== "object" || current === null) return;
+    if (Array.isArray(current)) {
+      if (!/^\d+$/.test(token)) throw invalidCorrectionPathError(fieldPath);
+      const index = Number(token);
+      if (index < 0 || index >= current.length) throw invalidCorrectionPathError(fieldPath);
+      current = current[index];
+      continue;
+    }
+    if (typeof current !== "object" || current === null || !Object.hasOwn(current, token)) {
+      throw invalidCorrectionPathError(fieldPath);
+    }
     current = (current as Record<string, unknown>)[token];
   }
+
   const last = tokens.at(-1);
-  if (last === undefined || typeof current !== "object" || current === null) return;
+  if (last === undefined || typeof current !== "object" || current === null) {
+    throw invalidCorrectionPathError(fieldPath);
+  }
+
+  if (Array.isArray(current)) {
+    if (!/^\d+$/.test(last)) throw invalidCorrectionPathError(fieldPath);
+    const index = Number(last);
+    if (index < 0 || index >= current.length) throw invalidCorrectionPathError(fieldPath);
+    const item = current[index] as unknown;
+    if (typeof item === "object" && item !== null && "value" in item) {
+      (item as { value: string | number }).value = value;
+      return;
+    }
+    current[index] = value;
+    return;
+  }
+
   const parent = current as Record<string, unknown>;
+  const isRootApprovedTotals = current === target && last === "approvedTotalsHours";
+  if (!isRootApprovedTotals && (!Object.hasOwn(parent, last) || parent[last] === undefined)) {
+    throw invalidCorrectionPathError(fieldPath);
+  }
   const field = parent[last];
   // Extracted fields are { value, references } objects: keep their provenance.
   if (typeof field === "object" && field !== null && "value" in field) {
@@ -536,49 +995,222 @@ export async function getCurriculumProposal(
     .where(eq(curriculumVersions.id, versionId));
   const row = rows[0];
   if (!row) return null;
-  const proposal = curriculumProposalSchema.parse(row.proposalJson);
-  const corrections = await db
-    .select({ fieldPath: curriculumCorrections.fieldPath, value: curriculumCorrections.value })
-    .from(curriculumCorrections)
-    .where(eq(curriculumCorrections.curriculumVersionId, versionId));
-  for (const correction of corrections) {
-    setFieldValue(proposal, correction.fieldPath, correction.value);
+  const parsed = curriculumProposalSchema.safeParse(row.proposalJson);
+  if (!parsed.success) {
+    throw conflictError(
+      "La proposition de curriculum est incomplète ou obsolète et doit être réextraite.",
+    );
   }
-  return proposal;
+  return parsed.data;
 }
 
-/** Corrections are stored separately — the extracted original stays untouched. */
+/**
+ * Applies an allowlisted correction to the canonical draft snapshot, validates the
+ * resulting proposal, rebuilds normalized rows and revalidates in one transaction.
+ */
 export async function recordCurriculumCorrection(
   db: Db,
   input: { versionId: string; fieldPath: string; value: string | number; decidedBy: string },
+  hooks?: ConcurrencyHooks,
 ): Promise<void> {
-  await db.insert(curriculumCorrections).values({
-    curriculumVersionId: input.versionId,
-    fieldPath: input.fieldPath,
-    value: input.value,
-    decidedBy: input.decidedBy,
+  assertAllowedCorrectionPath(input.fieldPath);
+  const subjectId = await assertVersionAccess(db, input.decidedBy, input.versionId);
+
+  await db.transaction(async (tx) => {
+    await lockSubjectForUpdate(tx, subjectId, input.decidedBy);
+    const versionRows = await tx
+      .select()
+      .from(curriculumVersions)
+      .where(eq(curriculumVersions.id, input.versionId))
+      .for("update");
+    const version = versionRows[0];
+    if (!version) throw forbiddenError();
+    if (hooks?.afterLock) await hooks.afterLock();
+
+    if (version.status !== "draft") {
+      throw conflictError("Seul un brouillon de curriculum peut être corrigé.");
+    }
+    if (version.staleRevision || version.validatedRevisionId !== version.revisionId) {
+      throw conflictError(
+        "Ce brouillon est obsolète : réextraire les sources avant de le corriger.",
+      );
+    }
+
+    const parsedSnapshot = curriculumProposalSchema.safeParse(version.proposalJson);
+    if (!parsedSnapshot.success) {
+      throw conflictError(
+        "La proposition de curriculum est incomplète ou obsolète et doit être réextraite.",
+      );
+    }
+
+    const mutated = structuredClone(parsedSnapshot.data);
+    setFieldValue(mutated, input.fieldPath, input.value);
+    const validatedProposal = curriculumProposalSchema.safeParse(mutated);
+    if (!validatedProposal.success) {
+      throw validationError(
+        validatedProposal.error.issues.map((issue) => ({
+          field: issue.path.map(String).join(".") || "value",
+          message: issue.message,
+        })),
+      );
+    }
+    const corrected = validatedProposal.data;
+
+    const currentIssues = await tx
+      .select()
+      .from(curriculumIssues)
+      .where(
+        and(
+          eq(curriculumIssues.curriculumVersionId, version.id),
+          isNull(curriculumIssues.supersededAt),
+        ),
+      );
+    const report = validateCurriculumProposal(corrected);
+    const carried = currentIssues
+      .filter((row) => EXTRACTION_ISSUE_CODES.has(row.code))
+      .map((row) => ({
+        code: row.code,
+        severity: row.severity,
+        fieldPath: row.fieldPath,
+        message: row.message,
+        references: row.references,
+        competingReferences: row.competingReferences,
+        conflictValues: row.conflictValues,
+        resolution: row.resolution,
+      }));
+
+    await tx.insert(curriculumCorrections).values({
+      curriculumVersionId: version.id,
+      fieldPath: input.fieldPath,
+      value: input.value,
+      decidedBy: input.decidedBy,
+    });
+    const newRevisionId = randomUUID();
+    const rotatedRows = await tx
+      .update(curriculumVersions)
+      .set({
+        proposalJson: corrected,
+        revisionId: newRevisionId,
+        validatedRevisionId: newRevisionId,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(curriculumVersions.id, version.id),
+          eq(curriculumVersions.status, "draft"),
+          eq(curriculumVersions.staleRevision, false),
+          eq(curriculumVersions.revisionId, version.revisionId),
+        ),
+      )
+      .returning({ revisionId: curriculumVersions.revisionId });
+    const rotated = rotatedRows[0];
+    if (!rotated) {
+      throw conflictError("La version du curriculum a été modifiée simultanément.");
+    }
+
+    await persistNormalizedProposal(tx, version.id, corrected);
+
+    if (currentIssues.length > 0) {
+      await tx
+        .update(curriculumIssues)
+        .set({ supersededAt: sql`now()`, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(curriculumIssues.curriculumVersionId, version.id),
+            isNull(curriculumIssues.supersededAt),
+          ),
+        );
+    }
+
+    const conflictValues = new Map<string, ExtractedConflictValue[]>(
+      corrected.conflicts.map((conflict) => [conflict.fieldPath, conflict.values]),
+    );
+    const newIssues = [...report.issues, ...carried];
+    if (newIssues.length > 0) {
+      await tx.insert(curriculumIssues).values(
+        newIssues.map((issue) => ({
+          curriculumVersionId: version.id,
+          revisionId: rotated.revisionId,
+          code: issue.code,
+          severity: issue.severity,
+          fieldPath: issue.fieldPath,
+          message: issue.message,
+          references: issue.references,
+          competingReferences: issue.competingReferences,
+          conflictValues: conflictValues.get(issue.fieldPath) ?? [],
+          ...("resolution" in issue ? { resolution: issue.resolution } : {}),
+        })),
+      );
+    }
+    await tx.insert(auditEvents).values({
+      actorId: input.decidedBy,
+      action: "curriculum_correction_recorded",
+      targetType: "curriculum_version",
+      targetId: version.id,
+      metadata: {
+        subjectId: version.subjectId,
+        fieldPath: input.fieldPath,
+        value: input.value,
+        revisionId: rotated.revisionId,
+      },
+    });
   });
 }
 
+/** Replaces a source document with a new version, keeping history and invalidating drafts. */
 export async function replaceSourceDocument(
   db: Db,
   input: {
     documentId: string;
+    category: SourceCategory;
+    originalFilename: string;
     storageKey: string;
     mimeType: string;
     sizeBytes: number;
     sha256: string;
+    requestedBy: string;
   },
+  hooks?: ConcurrencyHooks,
 ): Promise<SourceDocumentRecord> {
+  const subjectId = await assertSourceAccess(db, input.requestedBy, input.documentId);
   return db.transaction(async (tx) => {
-    const document = requireFirst(
-      await tx.select().from(sourceDocuments).where(eq(sourceDocuments.id, input.documentId)),
-      "document source",
-    );
+    await lockSubjectForUpdate(tx, subjectId, input.requestedBy);
+    const docRows = await tx
+      .select()
+      .from(sourceDocuments)
+      .where(eq(sourceDocuments.id, input.documentId))
+      .for("update");
+    const document = docRows[0];
+    if (!document) throw forbiddenError();
+    if (document.category !== input.category) {
+      throw validationError([
+        {
+          field: "category",
+          message:
+            "La catégorie du document de remplacement doit correspondre au document d'origine.",
+        },
+      ]);
+    }
+    if (hooks?.afterLock) await hooks.afterLock();
+
+    const updatedDocRows = await tx
+      .update(sourceDocuments)
+      .set({
+        title: input.originalFilename,
+        originalFilename: input.originalFilename,
+        mimeType: input.mimeType,
+        sizeBytes: input.sizeBytes,
+        sha256: input.sha256,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(sourceDocuments.id, document.id))
+      .returning();
+    const updatedDocument = requireFirst(updatedDocRows, "mise à jour du document source");
+
     const versions = await tx
       .select({ versionNumber: sourceDocumentVersions.versionNumber })
       .from(sourceDocumentVersions)
-      .where(eq(sourceDocumentVersions.documentId, input.documentId));
+      .where(eq(sourceDocumentVersions.documentId, document.id));
     const versionNumber =
       versions.reduce((max, version) => Math.max(max, version.versionNumber), 0) + 1;
     const version = requireFirst(
@@ -588,11 +1220,30 @@ export async function replaceSourceDocument(
           documentId: document.id,
           versionNumber,
           storageKey: input.storageKey,
+          sha256: input.sha256,
           extractionStatus: "pending",
         })
         .returning(),
       "nouvelle version du document",
     );
-    return toDocumentRecord(document, version);
+
+    await invalidateSubjectDrafts(tx, document.subjectId);
+
+    await tx.insert(auditEvents).values({
+      actorId: input.requestedBy,
+      action: "source_document_replaced",
+      targetType: "source_document",
+      targetId: document.id,
+      metadata: {
+        subjectId: document.subjectId,
+        sha256: input.sha256,
+        category: document.category,
+        originalFilename: input.originalFilename,
+        versionNumber: version.versionNumber,
+        versionId: version.id,
+        replacesDocumentId: input.documentId,
+      },
+    });
+    return toDocumentRecord(updatedDocument, version);
   });
 }

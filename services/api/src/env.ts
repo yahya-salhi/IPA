@@ -8,6 +8,12 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(52_428_800),
   STORAGE_ROOT: z.string().min(1).default("storage"),
+  // No product default: the centre must choose a page limit (ticket 04 AC19).
+  MAX_PAGES: z
+    .string()
+    .regex(/^[1-9]\d*$/, "doit être un entier positif (ex. 200)")
+    .transform(Number)
+    .refine((value) => Number.isSafeInteger(value), "doit être un entier positif valide (ex. 200)"),
   AI_ENGINE_URL: z.url().default("http://127.0.0.1:8000"),
   AI_ENGINE_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
 });

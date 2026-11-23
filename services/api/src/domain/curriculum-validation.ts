@@ -16,12 +16,7 @@ function makeIssue(
   return {
     code,
     severity:
-      code === "instructor_defined_code" ||
-      code === "unmapped_content" ||
-      code === "empty_or_scanned_page" ||
-      code === "malformed_page"
-        ? "warning"
-        : "blocking",
+      code === "instructor_defined_code" || code === "unmapped_content" ? "warning" : "blocking",
     fieldPath,
     message: CURRICULUM_ISSUE_MESSAGES[code],
     references,
@@ -130,6 +125,19 @@ export function validateCurriculumProposal(
     }
   }
 
+  const traceableOfficialCodes = new Set(
+    proposal.competencies
+      .filter(
+        (competency) => competency.origin === "official" && competency.code.references.length > 0,
+      )
+      .map((competency) => competency.code.value),
+  );
+  const instructorDefinedCodes = new Set(
+    proposal.competencies
+      .filter((competency) => competency.origin === "instructor_defined")
+      .map((competency) => competency.code.value),
+  );
+
   const seenCompetencyCodes = new Set<string>();
   proposal.competencies.forEach((competency, index) => {
     if (seenCompetencyCodes.has(competency.code.value)) {
@@ -164,12 +172,48 @@ export function validateCurriculumProposal(
         ),
       );
     }
+    sequence.competencyCodes.forEach((code, codeIndex) => {
+      if (instructorDefinedCodes.has(code.value) || traceableOfficialCodes.has(code.value)) return;
+      issues.push(
+        makeIssue(
+          "untraceable_competency_code",
+          `sequences[${index}].competencyCodes[${codeIndex}]`,
+          code.references,
+        ),
+      );
+    });
   });
 
   return { issues };
 }
 
-/** A blocking issue without a documented resolution prevents approval (spec4 §3.3). */
+/**
+ * Only contradictory sources may be closed by a documented Formateur decision (spec4 §3.3).
+ * Deterministic validation failures need corrected data and a fresh revalidation.
+ */
+export const RESOLVABLE_ISSUE_CODES = new Set(["unresolved_conflict"]);
+
+/** Issues produced outside deterministic revalidation must be carried forward. */
+export const EXTRACTION_ISSUE_CODES = new Set([
+  "unmapped_content",
+  "empty_page",
+  "empty_or_scanned_page",
+  "malformed_page",
+  "missing_source_category",
+]);
+
+/** Legacy or extraction issue codes that must always block approval regardless of stored severity. */
+export const ALWAYS_BLOCKING_EXTRACTION_CODES = new Set([
+  "empty_page",
+  "empty_or_scanned_page",
+  "malformed_page",
+  "missing_source_category",
+]);
+
 export function canApproveCurriculum(report: CurriculumValidationReport): boolean {
-  return !report.issues.some((issue) => issue.severity === "blocking" && !issue.resolution);
+  return !report.issues.some(
+    (issue) =>
+      issue.severity === "blocking" &&
+      !(RESOLVABLE_ISSUE_CODES.has(issue.code) && issue.resolution),
+  );
 }
