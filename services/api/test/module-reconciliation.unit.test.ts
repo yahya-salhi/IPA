@@ -590,4 +590,196 @@ describe("multi-document identification & reconciliation (Cases A–F)", () => {
     ).toBe(true);
     expect(canApproveCurriculum(m99Report)).toBe(false);
   });
+
+  it("préserve les signalements sur une page partagée, évite le débordement sur la page suivante et bloque la fuite de table", () => {
+    // 1. M17 occupe p.33–34 et M18 débute sur la MÊME page 34 : un blocage sur p.34 ne doit jamais être ignoré
+    const pdmSharedEnd = makeSource("pdm", "0702304 PE.pdf", [
+      textEl("MODULE N°17 : Maintenance PC\nDurée : 150 h", "page 33"),
+      textEl(
+        "Suite du module 17 en haut de page.\nMODULE N°18 : Bureautique\nDurée : 120 h",
+        "page 34",
+      ),
+      tableEl(
+        [["1- Critère partagé", "1.1- Ne doit pas fuiter sans coordonnées"]],
+        "page 34 table 1",
+      ),
+    ]);
+    pdmSharedEnd.document.page_count = 35;
+    pdmSharedEnd.document.warnings = [
+      {
+        code: "malformed_page",
+        severity: "blocking",
+        message: "Page partagée illisible",
+        location: "page 34",
+      },
+    ];
+
+    const sharedRes = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [
+        pdmSharedEnd,
+        makeSource("guide_pedagogique", "GP.pdf", [
+          textEl("MODULE N° :17\nTITRE :\nMaintenance PC\nDurée : 150 heures", "page 10"),
+        ]),
+        makeSource("guide_evaluation", "GE.pdf", [
+          textEl("ANALYSE DU PROGRAMME\nCompétence N° 17 Durée de l’évaluation : 6 h", "page 20"),
+        ]),
+      ],
+      targetModuleNumber: "17",
+    });
+    expect(
+      sharedRes.warnings.some(
+        (w) => w.code === "malformed_page" && w.fieldPath.endsWith("page 34"),
+      ),
+    ).toBe(true);
+    // La table sur la page partagée 34 n'est pas injectée silencieusement dans M18 ni M17
+    expect(sharedRes.proposal.modules[0]?.objectives).toEqual([]);
+    expect(sharedRes.proposal.evaluationCriteria).toEqual([]);
+
+    // 2. M17 et M18 débutent tous deux en page 1 ; page 2 scannée appartient à M18 -> ne fuit pas dans M17
+    const pdmSameStart = makeSource("pdm", "PDM.pdf", [
+      textEl(
+        "MODULE N°17 : Maintenance PC\nDurée : 150 h\nMODULE N°18 : Bureautique\nDurée : 120 h",
+        "page 1",
+      ),
+      textEl("Suite détaillée M18\nLigne 2\nLigne 3\nLigne 4", "page 2"),
+      textEl("MODULE N°19 : Assistance\nDurée : 30 h", "page 3"),
+    ]);
+    pdmSameStart.document.page_count = 3;
+    pdmSameStart.document.warnings = [
+      {
+        code: "empty_or_scanned_page",
+        severity: "blocking",
+        message: "Page 2 scannée (M18)",
+        location: "page 2",
+      },
+    ];
+    const sameStartRes = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [
+        pdmSameStart,
+        makeSource("guide_pedagogique", "GP.pdf", [
+          textEl("MODULE N° :17\nTITRE :\nMaintenance PC\nDurée : 150 heures", "page 1"),
+        ]),
+        makeSource("guide_evaluation", "GE.pdf", [
+          textEl("ANALYSE DU PROGRAMME\nCompétence N° 17 Durée de l’évaluation : 6 h", "page 1"),
+        ]),
+      ],
+      targetModuleNumber: "17",
+    });
+    expect(sameStartRes.warnings).toEqual([]);
+
+    // 3. Une table sur une page où M16 se termine puis M17 commence ne fuit PAS dans M17
+    const pdmTableGuard = makeSource("pdm", "PDM.pdf", [
+      textEl("MODULE N°16 : Programmation\nDurée : 90 h", "page 1"),
+      textEl("Fin du module 16\nMODULE N°17 : Maintenance PC\nDurée : 150 h", "page 2"),
+      tableEl([["1- Élément du module 16", "1.1- Critère du module 16"]], "page 2 table 1"),
+    ]);
+    const guardRes = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [pdmTableGuard],
+      targetModuleNumber: "17",
+    });
+    expect(guardRes.proposal.modules[0]?.objectives).toEqual([]);
+    expect(guardRes.proposal.evaluationCriteria).toEqual([]);
+    expect(guardRes.proposal.unmappedLocations).toContain("page 2 table 1");
+  });
+
+  it("émet missing_module_source en mode ciblé et échoue fermé sur un targetModuleNumber non normalisable", () => {
+    const pdm = makeSource("pdm", "PDM.pdf", [
+      textEl("MODULE N°17 : Maintenance PC\nDurée : 150 h", "page 1"),
+    ]);
+    const gp = makeSource("guide_pedagogique", "GP.pdf", [
+      textEl("MODULE N° :17\nTITRE :\nMaintenance PC\nDurée : 150 heures", "page 1"),
+    ]);
+    const geWithout17 = makeSource("guide_evaluation", "GE.pdf", [
+      textEl("ANALYSE DU PROGRAMME\nCompétence N° 16 Durée de l’évaluation : 3 h", "page 1"),
+    ]);
+
+    const twoDocs = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [pdm, gp, geWithout17],
+      targetModuleNumber: "17",
+    });
+    expect(twoDocs.proposal.modules[0]?.sourceCoverage).toEqual(["pdm", "guide_pedagogique"]);
+    expect(twoDocs.proposal.modules[0]?.reconciliationStatus).toBe("missing_source");
+    expect(
+      twoDocs.warnings.some(
+        (w) =>
+          w.code === "missing_module_source" &&
+          w.severity === "warning" &&
+          w.fieldPath === "modules[0].sourceCoverage",
+      ),
+    ).toBe(true);
+
+    // Code programme ("EL-02-2001") ou texte non normalisable ne doit JAMAIS déclencher une extraction complète
+    const invalidTarget = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [pdm, gp, geWithout17],
+      targetModuleNumber: "EL-02-2001",
+    });
+    expect(invalidTarget.proposal.modules).toEqual([]);
+    const invalidReport = validateCurriculumProposal(invalidTarget.proposal);
+    expect(
+      invalidReport.issues.some(
+        (i) => i.code === "target_module_not_found" && i.severity === "blocking",
+      ),
+    ).toBe(true);
+    expect(canApproveCurriculum(invalidReport)).toBe(false);
+  });
+
+  it("n'extrait pas les en-têtes OBJECTIFS comme objectifs et extrait les critères sans ponctuation finale (7.1, 1.1.1)", () => {
+    const res = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [
+        makeSource("pdm", "PE.pdf", [
+          textEl("MODULE N°17 : DÉPANNER LES PC.\nDurée : 150 h\nOBJECTIFS STANDARDS", "page 33"),
+          tableEl(
+            [
+              ["Éléments de la compétence", "Critères de performance"],
+              ["7- Rédiger un rapport technique.", "7.1 Rédaction concise et claire du rapport"],
+            ],
+            "page 34 table 1",
+          ),
+        ]),
+        makeSource("guide_pedagogique", "GP.pdf", [
+          textEl(
+            "MODULE N° :17\nTITRE :\nMaintenance Hard\nDurée : 150 heures\nOBJECTIF OPÉRATIONNEL DE PREMIER NIVEAU\nCOMPÉTENCE :\nDépanner les systèmes informatiques\net leurs périphériques.\nPRÉSENTATION :\nModule avancé.",
+            "page 113",
+          ),
+        ]),
+        makeSource("guide_evaluation", "GE.pdf", [
+          textEl(
+            'TABLEAU DE SPECIFICATION – EPREUVE PRATIQUE\nCompétence N° 17 Durée de l’évaluation : 4 h\nÉnoncée de la compétence : Dépanner les systèmes informatiques et leurs périphériques.\n"Objets d\'évaluation " Pond. "Elements-critéres " Pond.',
+            "page 139",
+          ),
+          tableEl(
+            [["1.1 Vérifier l'appareil.\n1.1.1 Mise en marche soignée."]],
+            "page 139 table 1",
+          ),
+        ]),
+      ],
+      targetModuleNumber: "17",
+    });
+
+    const mod = res.proposal.modules[0]!;
+    expect(mod.objectives.map((o) => o.value)).toEqual(["7. Rédiger un rapport technique."]);
+    expect(res.proposal.evaluationCriteria.map((c) => c.code.value)).toEqual([
+      "M17-7.1",
+      "M17-1.1",
+      "M17-1.1.1",
+    ]);
+    const gpOcc = res.proposal.moduleOccurrences.find(
+      (o) => o.sourceCategory === "guide_pedagogique",
+    );
+    expect(gpOcc?.competencyStatement).toBe(
+      "Dépanner les systèmes informatiques et leurs périphériques.",
+    );
+    const geOcc = res.proposal.moduleOccurrences.find(
+      (o) => o.sourceCategory === "guide_evaluation",
+    );
+    expect(geOcc?.competencyStatement).toBe(
+      "Dépanner les systèmes informatiques et leurs périphériques.",
+    );
+  });
 });

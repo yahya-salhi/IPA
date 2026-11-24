@@ -1321,4 +1321,173 @@ describe("curriculum extraction and review API", () => {
     expect(approveRes.status).toBe(200);
     expect(approveRes.body.status).toBe("approved");
   });
+
+  it("invalide les brouillons lors d'un changement de moduleNumber, bloque l'approbation obsolète et garde les versions approuvées immuables", async () => {
+    const suffix = randomUUID().slice(0, 6).toUpperCase();
+    const createdRes = await request(app)
+      .post("/api/subjects")
+      .set("Cookie", cookie)
+      .send({
+        code: `SCOPE-${suffix}`,
+        name: "Matière multi-module",
+        moduleNumber: "17",
+        targetAudience: "Apprenants BTP",
+        plannedHours: 150,
+      });
+    expect(createdRes.status).toBe(201);
+    const scopedSubjectId = createdRes.body.id as string;
+
+    for (const category of ["pdm", "guide_pedagogique", "guide_evaluation"] as const) {
+      const up = await request(app)
+        .post(sourceUrl(scopedSubjectId))
+        .set("Cookie", cookie)
+        .set("Content-Type", "application/pdf")
+        .query({ filename: `${category}.pdf`, category })
+        .send(PDF);
+      expect(up.status).toBe(201);
+    }
+
+    parser = {
+      parse: async ({ filename }) => {
+        if (filename.startsWith("pdm")) {
+          return {
+            kind: "pdf",
+            parser_version: "1.0.0",
+            page_count: 2,
+            warnings: [],
+            elements: [
+              {
+                kind: "text",
+                text: "MODULE N°17 : Maintenance PC\nDurée : 150 h",
+                location: "page 1",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N°18 : Dépannage bureautique\nDurée : 120 h",
+                location: "page 2",
+                heading_path: [],
+                table: null,
+              },
+            ],
+          };
+        }
+        if (filename.includes("pedagogique")) {
+          return {
+            kind: "pdf",
+            parser_version: "1.0.0",
+            page_count: 2,
+            warnings: [],
+            elements: [
+              {
+                kind: "text",
+                text: "MODULE N° :17\nTITRE :\nMaintenance PC\nDurée : 150 heures",
+                location: "page 1",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N° :18\nTITRE :\nDépannage bureautique\nDurée : 120 heures",
+                location: "page 2",
+                heading_path: [],
+                table: null,
+              },
+            ],
+          };
+        }
+        return {
+          kind: "pdf",
+          parser_version: "1.0.0",
+          page_count: 2,
+          warnings: [],
+          elements: [
+            {
+              kind: "text",
+              text: "ANALYSE DU PROGRAMME\nCompétence N° 17 Durée de l’évaluation : 6 h",
+              location: "page 1",
+              heading_path: [],
+              table: null,
+            },
+            {
+              kind: "text",
+              text: "ANALYSE DU PROGRAMME\nCompétence N° 18 Durée de l’évaluation : 6 h",
+              location: "page 2",
+              heading_path: [],
+              table: null,
+            },
+          ],
+        };
+      },
+    };
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+
+    // 1. Extraire v1 (Module 17) et l'approuver
+    const v1Res = await request(app).post(extractUrl(scopedSubjectId)).set("Cookie", cookie).send();
+    expect(v1Res.status).toBe(201);
+    const v1 = extractionResponseSchema.parse(v1Res.body);
+    expect(v1.proposal.targetModuleNumber).toBe("17");
+    expect(v1.proposal.modules[0]?.moduleNumber?.value).toBe("17");
+
+    const v1Approve = await request(app)
+      .post(`/api/curriculum/versions/${v1.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({ note: "v1 M17 approuvée" });
+    expect(v1Approve.status).toBe(200);
+
+    // 2. Extraire un brouillon v2 (Module 17)
+    const v2Res = await request(app).post(extractUrl(scopedSubjectId)).set("Cookie", cookie).send();
+    expect(v2Res.status).toBe(201);
+    const v2 = extractionResponseSchema.parse(v2Res.body);
+
+    // 3. Changer subjects.module_number de "17" à "18"
+    const patchRes = await request(app)
+      .patch(`/api/subjects/${scopedSubjectId}`)
+      .set("Cookie", cookie)
+      .send({ moduleNumber: "18" });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.moduleNumber).toBe("18");
+
+    // 4. L'ancien brouillon v2 est obsolète et NE PEUT PLUS être approuvé (409)
+    const v2Detail = await request(app)
+      .get(`/api/curriculum/versions/${v2.versionId}`)
+      .set("Cookie", cookie);
+    expect(v2Detail.status).toBe(200);
+    expect(v2Detail.body.version.staleRevision).toBe(true);
+
+    const v2Approve = await request(app)
+      .post(`/api/curriculum/versions/${v2.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({});
+    expect(v2Approve.status).toBe(409);
+
+    // 5. La nouvelle extraction v3 utilise le nouveau numéro de module ("18")
+    const v3Res = await request(app).post(extractUrl(scopedSubjectId)).set("Cookie", cookie).send();
+    expect(v3Res.status).toBe(201);
+    const v3 = extractionResponseSchema.parse(v3Res.body);
+    expect(v3.proposal.targetModuleNumber).toBe("18");
+    expect(v3.proposal.modules).toHaveLength(1);
+    expect(v3.proposal.modules[0]?.moduleNumber?.value).toBe("18");
+    expect(v3.proposal.modules[0]?.plannedHours?.value).toBe(120);
+
+    // 6. La version v1 approuvée d'origine reste strictement immuable (status=approved, M17, staleRevision=false)
+    const v1After = await request(app)
+      .get(`/api/curriculum/versions/${v1.versionId}`)
+      .set("Cookie", cookie);
+    expect(v1After.status).toBe(200);
+    const v1AfterParsed = extractionResponseSchema.parse(v1After.body);
+    expect(v1AfterParsed.version?.status).toBe("approved");
+    expect(v1AfterParsed.version?.staleRevision).toBe(false);
+    expect(v1AfterParsed.proposal.targetModuleNumber).toBe("17");
+    expect(v1AfterParsed.proposal.modules[0]?.moduleNumber?.value).toBe("17");
+
+    // 7. Impossible d'enregistrer un code programme ("EL-02-2001") comme moduleNumber
+    const badModNum = await request(app)
+      .patch(`/api/subjects/${scopedSubjectId}`)
+      .set("Cookie", cookie)
+      .send({ moduleNumber: "EL-02-2001" });
+    expect(badModNum.status).toBe(400);
+  });
 });

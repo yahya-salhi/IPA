@@ -170,7 +170,9 @@ function extractNumberedItems(cellText: string): Array<{ code: string; text: str
 
   let current: { code: string; text: string } | null = null;
   for (const line of lines) {
-    const match = /^(\d+(?:[.-]\d+){0,2})\s*[.)-]\s+(.+)$/.exec(line);
+    const match =
+      /^(\d+(?:[.-]\d+){1,2})\s*(?:[.)-]\s+|\s+)(.+)$/.exec(line) ??
+      /^(\d+)\s*[.)-]\s+(.+)$/.exec(line);
     if (match) {
       if (current) results.push(current);
       current = {
@@ -496,12 +498,14 @@ function tryParseGeSheetOccurrence(
       const firstPart = cleanExtractedText(compLine[1] ?? "");
       if (firstPart) parts.push(firstPart);
       const nextLine = headerLines[i + 1];
+      const strippedNext = nextLine ? nextLine.replace(/^["'«\s]+/, "") : "";
       if (
         nextLine &&
-        !/^(?:objet|aspect|[ée]l[ée]ment|crit[èe]re|pond[ée]ration|strat[ée]gie|indice|\d+\.)/i.test(
-          nextLine,
+        !firstPart.endsWith(".") &&
+        !/^(?:objet|aspect|[ée]l[ée]ment|crit[èe]re|pond[ée]ration|strat[ée]gie|indice|appr\.|[ée]val\.|\d+\.)/i.test(
+          strippedNext,
         ) &&
-        !/^tableau\s+de\s+sp[ée]cification/i.test(nextLine)
+        !/^tableau\s+de\s+sp[ée]cification/i.test(strippedNext)
       ) {
         parts.push(cleanExtractedText(nextLine));
       }
@@ -563,6 +567,7 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
   let activeOccurrence: RichModuleOccurrence | undefined;
   let activeSequence: ExtractedSequence | undefined;
   let occurrenceCounter = 0;
+  let sharedBoundaryPageLocation: string | undefined;
 
   const nextOccurrenceId = () =>
     `${source.category}:${source.documentVersionId}:occ-${++occurrenceCounter}`;
@@ -574,11 +579,31 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
     );
   let seenSecondPart = !hasSecondPartMarker;
 
+  const isRunningHeaderLine = (value: string): boolean =>
+    /^BTP\b|^Centre\s+National\b|^Programme\s+d['’][ée]tudes\b|^DEUXI[ÈE]ME\s+PARTIE\b/i.test(
+      value,
+    ) ||
+    PROGRAMME_CODE_LINE.test(value) ||
+    GE_FOOTER_LINE.test(value);
+
   for (const element of source.document.elements) {
     const reference = makeReference(source, element);
 
     if (element.kind === "table") {
       const table = element.table ?? [];
+      const pagePrefix = /^page\s+\d+\b/i.exec(element.location)?.[0]?.toLowerCase();
+      if (
+        pagePrefix &&
+        sharedBoundaryPageLocation &&
+        sharedBoundaryPageLocation.toLowerCase() === pagePrefix
+      ) {
+        // Shared boundary page: without vertical coordinates from the parser, attributing
+        // tables on a mixed page risks leaking a previous module's table into the next module.
+        if (table.length > 0) {
+          unmappedReferences.push({ location: element.location, reference });
+        }
+        continue;
+      }
       if (activeOccurrence) {
         extractTableIntoOccurrence(table, source.category, reference, activeOccurrence);
         activeOccurrence.occurrence.endLocation = element.location;
@@ -646,12 +671,13 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
     }
 
     // Guide d'Évaluation structured sheet detection (ANALYSE DU PROGRAMME / TABLEAU DE SPECIFICATION)
-    if (source.category === "guide_evaluation") {
+    if (source.category === "guide_evaluation" && detectGeSheetKind(lines) !== null) {
       const geSheet = tryParseGeSheetOccurrence(lines, reference, nextOccurrenceId());
       if (geSheet) {
         occurrences.push(geSheet);
         activeOccurrence = geSheet;
         activeSequence = undefined;
+        sharedBoundaryPageLocation = undefined;
         continue;
       }
     }
@@ -659,7 +685,10 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
     let elementMatchedSomething = foundTotalOnElement;
     let expectingTitleNextLine = false;
     let expectingCompetencyNextLine = false;
+    let collectingCompetencyContinuation = false;
     let collectingPdmTitle = false;
+    let sawContentBeforeHeaderOnElement = false;
+    let headersStartedOnElement = 0;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
@@ -690,6 +719,25 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
         if (!/^(?:pr[ée]sentation|description|contexte|dur[ée]e)/i.test(line)) {
           activeOccurrence.occurrence.competencyStatement = line;
           activeOccurrence.competencyStatementReference = reference;
+          collectingCompetencyContinuation = !line.endsWith(".");
+          elementMatchedSomething = true;
+          continue;
+        }
+      }
+
+      if (collectingCompetencyContinuation && activeOccurrence) {
+        if (
+          /^(?:pr[ée]sentation|description|contexte|strat[ée]gies?|activit[ée]s?|condition|mat[ée]riel|r[ée]f[ée]rences?|[ée]l[ée]ments?\s+de|dur[ée]e|code|module|titre|objectif|crit[èe]res?|•|-|\d+[.)-\s])/i.test(
+            line,
+          )
+        ) {
+          collectingCompetencyContinuation = false;
+        } else if (activeOccurrence.occurrence.competencyStatement) {
+          activeOccurrence.occurrence.competencyStatement =
+            `${activeOccurrence.occurrence.competencyStatement} ${line}`.trim();
+          if (line.endsWith(".")) {
+            collectingCompetencyContinuation = false;
+          }
           elementMatchedSomething = true;
           continue;
         }
@@ -697,6 +745,22 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
 
       const header = tryParseModuleHeader(line, source.category);
       if (header) {
+        // If this page already had content belonging to the previous active occurrence,
+        // record this page as the previous occurrence's endLocation and flag the shared boundary.
+        if (activeOccurrence && sawContentBeforeHeaderOnElement) {
+          activeOccurrence.occurrence.endLocation = element.location;
+          const pagePrefix = /^page\s+\d+\b/i.exec(element.location)?.[0];
+          if (pagePrefix) {
+            sharedBoundaryPageLocation = pagePrefix;
+          }
+        }
+        headersStartedOnElement += 1;
+        if (headersStartedOnElement > 1) {
+          const pagePrefix = /^page\s+\d+\b/i.exec(element.location)?.[0];
+          if (pagePrefix) {
+            sharedBoundaryPageLocation = pagePrefix;
+          }
+        }
         const occ: ModuleOccurrence = {
           id: nextOccurrenceId(),
           sourceCategory: source.category,
@@ -725,9 +789,14 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
         occurrences.push(rich);
         activeOccurrence = rich;
         activeSequence = undefined;
+        collectingCompetencyContinuation = false;
         collectingPdmTitle = source.category === "pdm" && header.kind === "pdm_definition";
         elementMatchedSomething = true;
         continue;
+      }
+
+      if (activeOccurrence && headersStartedOnElement === 0 && !isRunningHeaderLine(line)) {
+        sawContentBeforeHeaderOnElement = true;
       }
 
       // Multi-line wrapped uppercase title in PDM right after "MODULE N°XX : ..."
@@ -785,6 +854,7 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
         if (rest) {
           activeOccurrence.occurrence.competencyStatement = rest;
           activeOccurrence.competencyStatementReference = reference;
+          collectingCompetencyContinuation = !rest.endsWith(".");
         } else {
           expectingCompetencyNextLine = true;
         }
@@ -875,8 +945,9 @@ export function extractSourceOccurrences(source: ParsedSource): ExtractedSourceD
         continue;
       }
 
-      // Explicit Objectif line
-      const objectiveMatch = /^objectif\s*:?\s*(.+)$/i.exec(line);
+      // Explicit Objectif line (require ":" so section headings like "OBJECTIFS STANDARDS" or
+      // "OBJECTIF OPÉRATIONNEL DE PREMIER NIVEAU" are never extracted as fake objectives)
+      const objectiveMatch = /^objectif(?:\s+\d+)?\s*:\s*(.+)$/i.exec(line);
       if (objectiveMatch) {
         const value = objectiveMatch[1]?.trim() || line;
         if (activeSequence) {

@@ -170,12 +170,13 @@ async function lockSubjectForUpdate(
   tx: Transaction,
   subjectId: string,
   actorId: string,
-): Promise<{ plannedHours: number }> {
+): Promise<{ plannedHours: number; moduleNumber: string | null }> {
   const rows = await tx
     .select({
       id: subjects.id,
       createdBy: subjects.createdBy,
       plannedHours: subjects.plannedHours,
+      moduleNumber: subjects.moduleNumber,
     })
     .from(subjects)
     .where(eq(subjects.id, subjectId))
@@ -184,7 +185,12 @@ async function lockSubjectForUpdate(
   if (!subject || subject.createdBy !== actorId) {
     throw forbiddenError();
   }
-  return { plannedHours: subject.plannedHours };
+  return { plannedHours: subject.plannedHours, moduleNumber: subject.moduleNumber };
+}
+
+function canonicalTargetScope(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  return normalizeModuleNumber(raw) ?? raw.trim().toUpperCase();
 }
 
 async function loadLatestSourceRecords(
@@ -546,6 +552,10 @@ export async function createCurriculumDraft(
       input.sourceSetHash !== undefined &&
       currentSourceSetHash !== "" &&
       input.sourceSetHash !== currentSourceSetHash;
+    const targetModuleMismatch =
+      canonicalTargetScope(proposal.targetModuleNumber) !==
+      canonicalTargetScope(subject.moduleNumber);
+    const isStaleOnInsert = sourceMismatch || targetModuleMismatch;
 
     const current = await tx
       .select({
@@ -563,8 +573,8 @@ export async function createCurriculumDraft(
           status: "draft",
           sourceSetHash,
           revisionId,
-          validatedRevisionId: sourceMismatch ? null : revisionId,
-          staleRevision: sourceMismatch,
+          validatedRevisionId: isStaleOnInsert ? null : revisionId,
+          staleRevision: isStaleOnInsert,
           proposalJson: proposal,
         })
         .returning({ id: curriculumVersions.id, revisionId: curriculumVersions.revisionId }),
@@ -976,6 +986,18 @@ export async function approveCurriculumVersion(
         "invalid_snapshot",
         new CurriculumApprovalStaleError(
           "La proposition de curriculum est incomplète ou obsolète et doit être réextraite.",
+        ),
+      );
+    }
+
+    if (
+      canonicalTargetScope(parsedSnapshot.data.targetModuleNumber) !==
+      canonicalTargetScope(subject.moduleNumber)
+    ) {
+      return reject(
+        "stale_revision",
+        new CurriculumApprovalStaleError(
+          "Le numéro de module configuré sur la matière a changé depuis l'extraction : une réextraction est requise.",
         ),
       );
     }

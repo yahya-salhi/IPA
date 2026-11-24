@@ -56,17 +56,26 @@ function computeTargetModulePageRanges(
       const next = entry.occurrences[j]!;
       const nextNorm = next.occurrence.normalizedModuleNumber;
       const nextPage = extractPageNumber(next.occurrence.reference.location);
-      if (nextNorm && nextNorm !== targetNorm && nextPage !== null && nextPage > startPage) {
+      if (nextNorm && nextNorm !== targetNorm && nextPage !== null && nextPage >= startPage) {
         nextOtherStart = nextPage;
         break;
       }
     }
 
     const explicitEnd = extractPageNumber(rich.occurrence.endLocation);
-    const endPage =
-      nextOtherStart !== null
-        ? Math.max(startPage, nextOtherStart - 1)
-        : Math.max(startPage, explicitEnd ?? docMaxPage);
+    let endPage: number;
+    if (nextOtherStart === null) {
+      endPage = Math.max(startPage, explicitEnd ?? docMaxPage);
+    } else if (nextOtherStart === startPage) {
+      // Another module starts on the exact same page: keep this shared page, never spill past it.
+      endPage = startPage;
+    } else if (explicitEnd !== null && explicitEnd >= nextOtherStart) {
+      // Shared boundary page: target module extends onto the page where the next module begins.
+      // Never silently ignore issues on a shared boundary page.
+      endPage = nextOtherStart;
+    } else {
+      endPage = Math.max(startPage, nextOtherStart - 1);
+    }
     ranges.push({ start: startPage, end: endPage });
   }
 
@@ -198,11 +207,28 @@ export function reconcileExtractedSources(input: {
     : undefined;
   const targetNorm = cleanedTargetModule ? normalizeModuleNumber(cleanedTargetModule) : null;
 
-  const scopedPairs = input.extractedSources.map((entry) =>
-    targetNorm
-      ? scopeExtractedSourceToModule(entry, targetNorm)
-      : { scopedEntry: entry, scopedWarnings: entry.source.document.warnings },
-  );
+  // Fail closed when a non-empty targetModuleNumber cannot be normalized: never silently
+  // fall back to full-programme extraction (let validateCurriculumProposal raise target_module_not_found).
+  const scopedPairs = input.extractedSources.map((entry) => {
+    if (cleanedTargetModule === undefined) {
+      return { scopedEntry: entry, scopedWarnings: entry.source.document.warnings };
+    }
+    if (targetNorm === null) {
+      return {
+        scopedEntry: {
+          source: entry.source,
+          occurrences: [],
+          sequences: [],
+          standaloneCompetencies: [],
+          standaloneCriteria: [],
+          totalHourCandidates: [],
+          unmappedReferences: [],
+        },
+        scopedWarnings: entry.source.document.warnings,
+      };
+    }
+    return scopeExtractedSourceToModule(entry, targetNorm);
+  });
   const workingSources = scopedPairs.map((pair) => pair.scopedEntry);
 
   const issues: CurriculumIssue[] = [];
@@ -210,8 +236,10 @@ export function reconcileExtractedSources(input: {
   const uploadedCategories = new Set<SourceCategory>(
     workingSources.map((entry) => entry.source.category),
   );
+  // Compute populated categories BEFORE target-module scoping so missing_module_source is
+  // properly raised when a targeted module is absent from a populated document category.
   const categoriesWithModules = new Set<SourceCategory>(
-    workingSources
+    input.extractedSources
       .filter((entry) => entry.occurrences.length > 0)
       .map((entry) => entry.source.category),
   );
