@@ -884,4 +884,67 @@ describe("CurriculumStudioPage", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("affiche un message neutre pour une version obsolète sans attribuer une cause unique (sources ou numéro de module)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith("/api/subjects")) {
+        return jsonResponse({ subjects: [{ ...makeSubject(150), moduleNumber: "18" }] });
+      }
+      if (url.endsWith(`/subjects/${SUBJECT_ID}/sources`)) {
+        return jsonResponse({
+          documents: [makeSource(PDM_DOC_ID, PDM_VER_ID, "pdm", "PDM.pdf")],
+        });
+      }
+      if (url.endsWith(`/subjects/${SUBJECT_ID}/versions`)) {
+        return jsonResponse({
+          versions: [
+            makeVersionSummary(VERSION_1_ID, {
+              versionNumber: 1,
+              status: "draft",
+              staleRevision: true,
+            }),
+          ],
+        });
+      }
+      if (url.endsWith(`/versions/${VERSION_1_ID}`)) {
+        return jsonResponse(
+          makeExtractionResponse(VERSION_1_ID, {
+            version: {
+              versionNumber: 1,
+              status: "draft",
+              staleRevision: true,
+              approvedBy: null,
+              approvedAt: null,
+            },
+          }),
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderStudio();
+
+    // Étape 3 (Réviser) : message neutre sans attribuer la cause aux seules sources
+    expect(
+      await screen.findByText(/Cette version est obsolète et ne peut pas être approuvée/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/modification des sources/i)).not.toBeInTheDocument();
+
+    // Étape 2 (Analyser) : étiquette neutre
+    await user.click(screen.getByRole("button", { name: /2\. Analyser/i }));
+    expect(screen.getByText(/\[Proposition extraite — Version obsolète\]/i)).toBeInTheDocument();
+    expect(screen.queryByText(/modification des sources/i)).not.toBeInTheDocument();
+
+    // Étape 4 (Approuver) : bandeau neutre et bouton d'approbation désactivé
+    await user.click(screen.getByRole("button", { name: /4\. Approuver/i }));
+    expect(
+      screen.getByText(
+        /Cette version est obsolète et ne peut pas être approuvée\. Relancez l'extraction pour créer une nouvelle version\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/remplacement de source/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Approuver officiellement v1/i })).toBeDisabled();
+  });
 });

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { ParsedDocument, ParsedElement, SourceCategory } from "@ipa/contracts";
+import {
+  subjectCreateInputSchema,
+  type ParsedDocument,
+  type ParsedElement,
+  type SourceCategory,
+} from "@ipa/contracts";
 import { buildCurriculumProposal, type ParsedSource } from "../src/domain/curriculum-extraction.js";
 import {
   canApproveCurriculum,
@@ -50,31 +55,78 @@ function makeSource(
 }
 
 describe("module-identity normalization & duration parsing", () => {
-  it("normalise les zéros initiaux et les identifiants alphanumériques sans confondre les identifiants distincts", () => {
+  it("normalise les zéros initiaux mono-segment tout en gardant distincts les segments hiérarchiques et alphanumériques", () => {
+    // Zéros initiaux mono-segment
     expect(normalizeModuleNumber("01")).toBe("1");
     expect(normalizeModuleNumber("001")).toBe("1");
     expect(normalizeModuleNumber("1")).toBe("1");
+    expect(normalizeModuleNumber("017")).toBe("17");
+    expect(normalizeModuleNumber("17")).toBe("17");
     expect(normalizeModuleNumber("MODULE N° :15")).toBe("15");
     expect(normalizeModuleNumber("M01")).toBe("M1");
+    expect(normalizeModuleNumber("M1")).toBe("M1");
     expect(normalizeModuleNumber("m 01")).toBe("M1");
-    expect(normalizeModuleNumber("A-02")).toBe("A-2");
-    expect(normalizeModuleNumber("01-B")).toBe("1-B");
-    expect(normalizeModuleNumber("1.02")).toBe("1.2");
+    expect(normalizeModuleNumber("A01")).toBe("A1");
+    expect(normalizeModuleNumber("01A")).toBe("1A");
+    expect(normalizeModuleNumber("MOD01")).toBe("MOD1");
+
+    // Segments internes/hiérarchiques : le zéro-padding interne est conservé (approche conservatrice)
+    expect(normalizeModuleNumber("1.01")).toBe("1.01");
+    expect(normalizeModuleNumber("1.1")).toBe("1.1");
+    expect(normalizeModuleNumber("1.01")).not.toBe(normalizeModuleNumber("1.1"));
+    expect(normalizeModuleNumber("1.02")).toBe("1.02");
+    expect(normalizeModuleNumber("1.02")).not.toBe(normalizeModuleNumber("1.2"));
+    expect(normalizeModuleNumber("A-01")).toBe("A-01");
+    expect(normalizeModuleNumber("A-01")).not.toBe(normalizeModuleNumber("A01"));
+    expect(normalizeModuleNumber("A-01")).not.toBe(normalizeModuleNumber("A-1"));
+    expect(normalizeModuleNumber("A-02")).toBe("A-02");
+    expect(normalizeModuleNumber("01-B")).toBe("01-B");
+    expect(normalizeModuleNumber("01-B")).not.toBe(normalizeModuleNumber("1-B"));
 
     // Identifiants distincts qui ne doivent jamais entrer en collision
     expect(normalizeModuleNumber("1")).not.toBe(normalizeModuleNumber("10"));
     expect(normalizeModuleNumber("M01")).not.toBe(normalizeModuleNumber("M02"));
     expect(normalizeModuleNumber("M01")).not.toBe(normalizeModuleNumber("A01"));
     expect(normalizeModuleNumber("M01")).not.toBe(normalizeModuleNumber("01"));
+    expect(normalizeModuleNumber("MOD01")).not.toBe(normalizeModuleNumber("01"));
     expect(normalizeModuleNumber("1A")).not.toBe(normalizeModuleNumber("1B"));
     expect(normalizeModuleNumber("1.1")).not.toBe(normalizeModuleNumber("1.2"));
 
-    // Valeurs absentes, illisibles ou codes programme rejetés
+    // Valeurs brutes conservées intactes sans altérer les chiffres d'origine
+    expect(cleanRawModuleNumber("MODULE N°01")).toBe("01");
+    expect(cleanRawModuleNumber("017")).toBe("017");
+    expect(cleanRawModuleNumber("1.01")).toBe("1.01");
+    expect(cleanRawModuleNumber("A-01")).toBe("A-01");
+    expect(cleanRawModuleNumber("M01")).toBe("M01");
+
+    // Valeurs absentes, illisibles ou codes programme rejetés (cohérent avec subjectCreateInputSchema)
     expect(normalizeModuleNumber("")).toBeNull();
     expect(normalizeModuleNumber("???")).toBeNull();
     expect(normalizeModuleNumber("EL-02-2001")).toBeNull();
     expect(normalizeModuleNumber("EL-02.2001")).toBeNull();
-    expect(cleanRawModuleNumber("MODULE N°01")).toBe("01");
+
+    for (const valid of ["017", "17", "1.01", "1.1", "M01", "M1", "A-01", "A01", "1A", "1B"]) {
+      expect(
+        subjectCreateInputSchema.safeParse({
+          code: "TEST-01",
+          name: "Test",
+          moduleNumber: valid,
+          targetAudience: "BTP",
+          plannedHours: 30,
+        }).success,
+      ).toBe(true);
+    }
+    for (const invalid of ["EL-02-2001", "EL-02.2001", "ABC", "???"]) {
+      expect(
+        subjectCreateInputSchema.safeParse({
+          code: "TEST-01",
+          name: "Test",
+          moduleNumber: invalid,
+          targetAudience: "BTP",
+          plannedHours: 30,
+        }).success,
+      ).toBe(false);
+    }
 
     expect(["10", "2", "1", "M2", "A1"].sort(compareNormalizedModuleNumbers)).toEqual([
       "1",
@@ -83,6 +135,54 @@ describe("module-identity normalization & duration parsing", () => {
       "A1",
       "M2",
     ]);
+  });
+
+  it("garde 1.01 et 1.1 distincts en réconciliation et signale l'ambiguïté plutôt que de les fusionner silencieusement", () => {
+    const result = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [
+        makeSource("pdm", "PDM.pdf", [
+          textEl("MODULE N° 1.01 : Maintenance matérielle\nDurée : 30 h", "page 1"),
+        ]),
+        makeSource("guide_pedagogique", "GP.pdf", [
+          textEl("Module 1.1 : Maintenance matérielle\nDurée : 30 heures", "page 2"),
+        ]),
+        makeSource("guide_evaluation", "GE.pdf", []),
+      ],
+    });
+
+    // Jamais fusionnés silencieusement : les deux identifiants et leurs valeurs brutes sont préservés
+    expect(result.proposal.modules).toHaveLength(2);
+    expect(result.proposal.modules.map((m) => m.moduleNumber?.value)).toEqual(["1.01", "1.1"]);
+    expect(result.proposal.modules.map((m) => m.normalizedModuleNumber)).toEqual(["1.01", "1.1"]);
+    expect(result.proposal.modules.every((m) => m.reconciliationStatus === "conflict")).toBe(true);
+
+    // L'ambiguïté est exposée comme blocage module_title_collision
+    const report = validateCurriculumProposal(result.proposal);
+    expect(
+      report.issues.some(
+        (issue) => issue.code === "module_title_collision" && issue.severity === "blocking",
+      ),
+    ).toBe(true);
+    expect(canApproveCurriculum(report)).toBe(false);
+
+    // En mode ciblé sur "1.01", "1.1" ne fuit jamais dans "1.01"
+    const scoped = buildCurriculumProposal({
+      subjectId: SUBJECT_ID,
+      sources: [
+        makeSource("pdm", "PDM.pdf", [
+          textEl("MODULE N° 1.01 : Maintenance matérielle\nDurée : 30 h", "page 1"),
+        ]),
+        makeSource("guide_pedagogique", "GP.pdf", [
+          textEl("Module 1.1 : Réseaux locaux\nDurée : 45 heures", "page 2"),
+        ]),
+        makeSource("guide_evaluation", "GE.pdf", []),
+      ],
+      targetModuleNumber: "1.01",
+    });
+    expect(scoped.proposal.modules).toHaveLength(1);
+    expect(scoped.proposal.modules[0]?.moduleNumber?.value).toBe("1.01");
+    expect(scoped.proposal.modules[0]?.sourceCoverage).toEqual(["pdm"]);
   });
 
   it("analyse les formats horaires français sans jamais assimiler une absence à zéro", () => {

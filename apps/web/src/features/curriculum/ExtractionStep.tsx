@@ -120,7 +120,7 @@ export function ExtractionStep({
               <AiProposalTag
                 label={
                   isStale
-                    ? "[Proposition extraite — Obsolète après modification des sources]"
+                    ? "[Proposition extraite — Version obsolète]"
                     : "[Proposition extraite — À valider]"
                 }
               />

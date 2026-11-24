@@ -141,11 +141,11 @@ export function CurriculumReviewStep({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div>
               <p className="font-semibold">
-                Brouillon obsolète suite à une modification des sources
+                Cette version est obsolète et ne peut pas être approuvée
               </p>
               <p className="mt-0.5 text-xs">
-                Les corrections, résolutions et l'approbation sont verrouillées sur cette révision.
-                Relancez une extraction sur les sources à jour.
+                Les corrections, résolutions et l'approbation sont verrouillées sur cette version.
+                Relancez l'extraction pour créer une nouvelle version.
               </p>
             </div>
           </div>

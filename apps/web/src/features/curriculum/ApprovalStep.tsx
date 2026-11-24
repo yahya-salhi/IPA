@@ -110,7 +110,8 @@ export function ApprovalStep({
             className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-status-yellow-border bg-status-yellow-light p-4 text-sm text-status-yellow-fg"
           >
             <span>
-              Cette révision est obsolète depuis le dernier dépôt ou remplacement de source.
+              Cette version est obsolète et ne peut pas être approuvée. Relancez l'extraction pour
+              créer une nouvelle version.
             </span>
             <button
               type="button"

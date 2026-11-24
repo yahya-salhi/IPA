@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeModuleNumber } from "./module-number.js";
 
 export const SUBJECT_STATUSES = ["active", "archived"] as const;
 
@@ -8,8 +9,6 @@ export const subjectStatusSchema = z.enum(SUBJECT_STATUSES);
  * French validation messages live here (single source): the API boundary and
  * the React forms share this schema, so both speak the same French copy.
  */
-const PROGRAMME_CODE_PATTERN = /^[A-Z]{2,4}[-.\s]\d{2}[-.\s]\d{4}$/i;
-
 const moduleNumberInputSchema = z
   .string()
   .trim()
@@ -17,9 +16,7 @@ const moduleNumberInputSchema = z
   .refine(
     (value) =>
       value === "" ||
-      (/\d/.test(value) &&
-        /^[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*$/.test(value) &&
-        !PROGRAMME_CODE_PATTERN.test(value)),
+      (/^[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*$/.test(value) && normalizeModuleNumber(value) !== null),
     "Le numéro de module doit contenir au moins un chiffre et ne pas être un code de programme (ex. 17, 01, M01).",
   );
 
