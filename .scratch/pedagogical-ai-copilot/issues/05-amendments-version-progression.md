@@ -6,7 +6,7 @@
 
 **Design/contract source:** spec4 §3.5 "Two-layer content model" (adopted 2026-11-18). "Instructor Enrichment" is the layer; "Formateur amendment" remains its change record in `instructor_amendments`.
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Original official documents cannot be edited after storage; a replacement creates a new source version.
 - [ ] Amendments record author, date, reason and affected sessions, and are visually and structurally distinguished from official content.
