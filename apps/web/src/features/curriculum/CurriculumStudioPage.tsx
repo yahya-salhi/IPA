@@ -319,8 +319,18 @@ export function CurriculumStudioPage() {
               Curriculum Studio — {activeSubject.name}
             </h1>
             <p className="mt-1 text-xs text-text-secondary">
-              <span className="font-mono">{activeSubject.code}</span> · Public cible :{" "}
-              {activeSubject.targetAudience} · Durée prévue Formateur (non officielle) :{" "}
+              <span className="font-mono">{activeSubject.code}</span>
+              {activeSubject.moduleNumber ? (
+                <>
+                  {" "}
+                  ·{" "}
+                  <span className="inline-flex items-center rounded-sm border border-primary-cobalt-border bg-primary-cobalt-light px-1.5 py-0.5 font-mono text-primary-cobalt">
+                    Module N° {activeSubject.moduleNumber}
+                  </span>
+                </>
+              ) : null}{" "}
+              · Public cible : {activeSubject.targetAudience} · Durée prévue Formateur (non
+              officielle) :{" "}
               <strong className="text-text-primary">{activeSubject.plannedHours} h</strong>
             </p>
           </div>

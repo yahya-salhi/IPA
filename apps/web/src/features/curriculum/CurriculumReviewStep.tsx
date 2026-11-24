@@ -17,10 +17,14 @@ import type { ExtractionResponse, SourceDocument } from "@ipa/contracts";
 import { ApiError } from "../../api/api-client";
 import {
   canApproveVersion,
+  countModuleIssues,
+  deriveModuleReconciliationStatus,
   formatFileSize,
   formatFrenchDateTime,
   formatProvenanceLabel,
   formatShortHash,
+  getModuleDisplayNumber,
+  indexAppliedCorrections,
   isBlockingIssueOpen,
   partitionCurriculumIssues,
   summarizeHoursState,
@@ -28,12 +32,16 @@ import {
 import { CurriculumIssuesPanel } from "./CurriculumIssuesPanel";
 import { HoursReconciliationCard } from "./HoursReconciliationCard";
 import { InlineCorrectionField } from "./InlineCorrectionField";
+import { ModuleDetailCard } from "./ModuleDetailCard";
 import {
   AiProposalTag,
   OriginBadge,
   ProvenanceBadges,
+  ReconciliationStatusBadge,
+  SourceCoveragePills,
   VersionStatusBadge,
 } from "./ProvenanceBadge";
+import { UnassignedOccurrenceCard } from "./UnassignedOccurrenceCard";
 
 type ReviewTab = "structure" | "competencies" | "issues" | "sources";
 
@@ -62,15 +70,20 @@ export function CurriculumReviewStep({
   onGoToExtract,
   onGoToApprove,
 }: CurriculumReviewStepProps) {
-  const { proposal, issues, version } = extraction;
+  const { proposal, issues, version, appliedCorrections } = extraction;
   const [activeTab, setActiveTab] = useState<ReviewTab>("structure");
   const [selectedModuleIndex, setSelectedModuleIndex] = useState(0);
+  const [selectedUnassignedIndex, setSelectedUnassignedIndex] = useState<number | null>(null);
   const [selectedSequenceIndex, setSelectedSequenceIndex] = useState(0);
   const [collapsedModules, setCollapsedModules] = useState<Record<number, boolean>>({});
 
   const sourcesById = useMemo(
     () => new Map(sources.map((doc) => [doc.id, doc] as const)),
     [sources],
+  );
+  const correctionsByPath = useMemo(
+    () => indexAppliedCorrections(appliedCorrections),
+    [appliedCorrections],
   );
   const partitioned = useMemo(() => partitionCurriculumIssues(issues), [issues]);
   const hoursSummary = useMemo(
@@ -84,11 +97,21 @@ export function CurriculumReviewStep({
   const isReadOnly = !version || version.status !== "draft" || isStale;
   const readyToApprove = canApproveVersion(version, issues);
 
+  const unassignedOccurrences = proposal.unassignedOccurrences ?? [];
+  const safeUnassignedIndex =
+    selectedUnassignedIndex !== null && selectedUnassignedIndex < unassignedOccurrences.length
+      ? selectedUnassignedIndex
+      : null;
+  const selectedUnassigned =
+    safeUnassignedIndex !== null ? unassignedOccurrences[safeUnassignedIndex] : undefined;
+
   const safeModuleIndex =
     proposal.modules.length === 0 ? -1 : Math.min(selectedModuleIndex, proposal.modules.length - 1);
   const selectedModule = safeModuleIndex >= 0 ? proposal.modules[safeModuleIndex] : undefined;
 
-  const moduleCodes = new Set(proposal.modules.map((mod) => mod.code.value));
+  const moduleCodes = new Set(
+    proposal.modules.flatMap((mod) => [mod.code.value, getModuleDisplayNumber(mod)]),
+  );
   const orphanSequences = proposal.sequences
     .map((sequence, index) => ({ sequence, index }))
     .filter(({ sequence }) => !moduleCodes.has(sequence.moduleCode.value));
@@ -207,15 +230,21 @@ export function CurriculumReviewStep({
                 </p>
               ) : (
                 proposal.modules.map((mod, modIndex) => {
-                  const isSelected = modIndex === safeModuleIndex;
+                  const isSelected = safeUnassignedIndex === null && modIndex === safeModuleIndex;
                   const isCollapsed = Boolean(collapsedModules[modIndex]);
+                  const displayNumber = getModuleDisplayNumber(mod);
                   const childSequences = proposal.sequences
                     .map((sequence, seqIndex) => ({ sequence, seqIndex }))
-                    .filter(({ sequence }) => sequence.moduleCode.value === mod.code.value);
-                  const modHasBlocker = issues.some(
-                    (issue) =>
-                      isBlockingIssueOpen(issue) &&
-                      issue.fieldPath.startsWith(`modules[${modIndex}]`),
+                    .filter(
+                      ({ sequence }) =>
+                        sequence.moduleCode.value === mod.code.value ||
+                        sequence.moduleCode.value === displayNumber,
+                    );
+                  const counts = countModuleIssues(modIndex, issues);
+                  const reconciliationStatus = deriveModuleReconciliationStatus(
+                    mod,
+                    modIndex,
+                    issues,
                   );
 
                   return (
@@ -224,7 +253,7 @@ export function CurriculumReviewStep({
                       className="rounded-md border border-border-light bg-surface"
                     >
                       <div
-                        className={`flex items-center justify-between rounded-md p-2 transition-colors ${
+                        className={`rounded-md p-2 transition-colors ${
                           isSelected
                             ? "bg-primary-cobalt-light text-primary-cobalt"
                             : "hover:bg-surface-secondary"
@@ -233,6 +262,7 @@ export function CurriculumReviewStep({
                         <button
                           type="button"
                           onClick={() => {
+                            setSelectedUnassignedIndex(null);
                             setSelectedModuleIndex(modIndex);
                             const firstChild = childSequences[0];
                             if (firstChild) {
@@ -242,33 +272,58 @@ export function CurriculumReviewStep({
                               ...prev,
                               [modIndex]: !prev[modIndex],
                             }));
+                            setActiveTab("structure");
                           }}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          className="flex w-full min-w-0 items-start gap-2 text-left"
                         >
                           {isCollapsed ? (
                             <ChevronRight
-                              className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted"
                               aria-hidden="true"
                             />
                           ) : (
                             <ChevronDown
-                              className="h-3.5 w-3.5 shrink-0 text-text-muted"
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted"
                               aria-hidden="true"
                             />
                           )}
                           <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              modHasBlocker ? "bg-status-red" : "bg-primary-cobalt"
+                            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                              counts.openBlockers > 0
+                                ? "bg-status-red"
+                                : counts.warnings > 0
+                                  ? "bg-status-yellow"
+                                  : "bg-primary-cobalt"
                             }`}
                             aria-hidden="true"
                           />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-text-primary">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-mono text-[11px] font-semibold text-primary-cobalt">
+                                N° {displayNumber}
+                              </span>
+                              <span className="font-mono text-[11px] text-text-muted tabular-nums">
+                                {mod.plannedHours !== undefined
+                                  ? `${mod.plannedHours.value} h`
+                                  : "—"}
+                              </span>
+                            </div>
+                            <p className="line-clamp-2 text-xs font-semibold text-text-primary">
                               {mod.title.value}
                             </p>
-                            <p className="font-mono text-xs text-text-muted">
-                              {mod.code.value} · {mod.plannedHours.value} h
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <SourceCoveragePills coverage={mod.sourceCoverage ?? []} />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <ReconciliationStatusBadge status={reconciliationStatus} />
+                              {counts.openBlockers > 0 || counts.warnings > 0 ? (
+                                <span className="text-[11px] text-text-muted">
+                                  {counts.openBlockers > 0 ? `${counts.openBlockers} bloc.` : ""}
+                                  {counts.openBlockers > 0 && counts.warnings > 0 ? " · " : ""}
+                                  {counts.warnings > 0 ? `${counts.warnings} avert.` : ""}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
                         </button>
                       </div>
@@ -287,6 +342,7 @@ export function CurriculumReviewStep({
                                 key={`${sequence.code.value}:${seqIndex}`}
                                 type="button"
                                 onClick={() => {
+                                  setSelectedUnassignedIndex(null);
                                   setSelectedModuleIndex(modIndex);
                                   setSelectedSequenceIndex(seqIndex);
                                   setActiveTab("structure");
@@ -311,7 +367,9 @@ export function CurriculumReviewStep({
                                   <span className="truncate">{sequence.title.value}</span>
                                 </span>
                                 <span className="shrink-0 tabular-nums text-xs">
-                                  {sequence.plannedHours.value} h
+                                  {sequence.plannedHours !== undefined
+                                    ? `${sequence.plannedHours.value} h`
+                                    : "—"}
                                 </span>
                               </button>
                             );
@@ -323,6 +381,42 @@ export function CurriculumReviewStep({
                 })
               )}
 
+              {unassignedOccurrences.length > 0 ? (
+                <div className="rounded-md border border-status-red-border bg-status-red-light/50 p-2 space-y-1.5">
+                  <p className="text-xs font-semibold text-status-red-fg">
+                    Numéros non identifiés ({unassignedOccurrences.length})
+                  </p>
+                  {unassignedOccurrences.map((occ, index) => (
+                    <button
+                      key={occ.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedUnassignedIndex(index);
+                        setActiveTab("structure");
+                      }}
+                      className={`flex w-full flex-col gap-1 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                        safeUnassignedIndex === index
+                          ? "bg-primary-cobalt text-white font-medium"
+                          : "bg-surface text-text-primary hover:bg-surface-secondary"
+                      }`}
+                    >
+                      <span className="truncate">
+                        {occ.rawTitle ?? `Section sans numéro (${occ.reference.location})`}
+                      </span>
+                      <span
+                        className={`font-mono text-[11px] ${
+                          safeUnassignedIndex === index ? "text-white/85" : "text-text-muted"
+                        }`}
+                      >
+                        {occ.assignedModuleNumber
+                          ? `Attribué : N° ${occ.assignedModuleNumber}`
+                          : `Numéro non identifié · ${occ.reference.location}`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
               {orphanSequences.length > 0 ? (
                 <div className="rounded-md border border-status-red-border bg-status-red-light/50 p-2 space-y-1">
                   <p className="text-xs font-semibold text-status-red-fg">
@@ -333,6 +427,7 @@ export function CurriculumReviewStep({
                       key={`orphan:${index}`}
                       type="button"
                       onClick={() => {
+                        setSelectedUnassignedIndex(null);
                         setSelectedSequenceIndex(index);
                         setActiveTab("structure");
                       }}
@@ -343,7 +438,11 @@ export function CurriculumReviewStep({
                       }`}
                     >
                       <span className="truncate">{sequence.title.value}</span>
-                      <span className="font-mono text-xs">{sequence.plannedHours.value} h</span>
+                      <span className="font-mono text-xs">
+                        {sequence.plannedHours !== undefined
+                          ? `${sequence.plannedHours.value} h`
+                          : "—"}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -478,71 +577,32 @@ export function CurriculumReviewStep({
                   )}
                 </section>
 
-                {/* Selected module */}
-                {selectedModule ? (
-                  <section
-                    aria-label="Détail du module sélectionné"
-                    className="rounded-md border border-border bg-surface p-4 space-y-3"
-                  >
-                    <h3 className="text-sm font-semibold text-text-primary">
-                      Module sélectionné ({safeModuleIndex + 1}/{proposal.modules.length})
-                    </h3>
-
-                    <div className="space-y-2 border-b border-border-light pb-3">
-                      <InlineCorrectionField
-                        key={`modules[${safeModuleIndex}].code:${selectedModule.code.value}`}
-                        id={`corr-mod-code-${safeModuleIndex}`}
-                        label="Code module"
-                        fieldPath={`modules[${safeModuleIndex}].code`}
-                        value={selectedModule.code.value}
-                        type="text"
-                        disabled={isReadOnly}
-                        isSaving={isBusy}
-                        onSave={onApplyCorrection}
-                      />
-                      <ProvenanceBadges
-                        references={selectedModule.code.references}
-                        sourcesById={sourcesById}
-                      />
-                    </div>
-
-                    <div className="space-y-2 border-b border-border-light pb-3">
-                      <InlineCorrectionField
-                        key={`modules[${safeModuleIndex}].title:${selectedModule.title.value}`}
-                        id={`corr-mod-title-${safeModuleIndex}`}
-                        label="Titre module"
-                        fieldPath={`modules[${safeModuleIndex}].title`}
-                        value={selectedModule.title.value}
-                        type="text"
-                        disabled={isReadOnly}
-                        isSaving={isBusy}
-                        onSave={onApplyCorrection}
-                      />
-                      <ProvenanceBadges
-                        references={selectedModule.title.references}
-                        sourcesById={sourcesById}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <InlineCorrectionField
-                        key={`modules[${safeModuleIndex}].plannedHours:${selectedModule.plannedHours.value}`}
-                        id={`corr-mod-hours-${safeModuleIndex}`}
-                        label="Durée module"
-                        fieldPath={`modules[${safeModuleIndex}].plannedHours`}
-                        value={selectedModule.plannedHours.value}
-                        type="number"
-                        unit="h"
-                        disabled={isReadOnly}
-                        isSaving={isBusy}
-                        onSave={onApplyCorrection}
-                      />
-                      <ProvenanceBadges
-                        references={selectedModule.plannedHours.references}
-                        sourcesById={sourcesById}
-                      />
-                    </div>
-                  </section>
+                {/* Selected unassigned occurrence (Case E) or selected logical module */}
+                {selectedUnassigned && safeUnassignedIndex !== null ? (
+                  <UnassignedOccurrenceCard
+                    key={selectedUnassigned.id}
+                    occurrence={selectedUnassigned}
+                    occurrenceIndex={safeUnassignedIndex}
+                    sourcesById={sourcesById}
+                    isReadOnly={isReadOnly}
+                    isBusy={isBusy}
+                    onAssignModuleNumber={onApplyCorrection}
+                  />
+                ) : selectedModule ? (
+                  <ModuleDetailCard
+                    key={`${selectedModule.code.value}:${safeModuleIndex}`}
+                    module={selectedModule}
+                    moduleIndex={safeModuleIndex}
+                    totalModules={proposal.modules.length}
+                    proposal={proposal}
+                    issues={issues}
+                    sourcesById={sourcesById}
+                    correctionsByPath={correctionsByPath}
+                    isReadOnly={isReadOnly}
+                    isBusy={isBusy}
+                    onApplyCorrection={onApplyCorrection}
+                    onSelectSequence={(seqIdx) => setSelectedSequenceIndex(seqIdx)}
+                  />
                 ) : null}
 
                 {/* Selected sequence */}
@@ -610,22 +670,30 @@ export function CurriculumReviewStep({
                     </div>
 
                     <div className="space-y-2 border-b border-border-light pb-3">
-                      <InlineCorrectionField
-                        key={`sequences[${safeSequenceIndex}].plannedHours:${selectedSequence.plannedHours.value}`}
-                        id={`corr-seq-hours-${safeSequenceIndex}`}
-                        label="Durée séquence"
-                        fieldPath={`sequences[${safeSequenceIndex}].plannedHours`}
-                        value={selectedSequence.plannedHours.value}
-                        type="number"
-                        unit="h"
-                        disabled={isReadOnly}
-                        isSaving={isBusy}
-                        onSave={onApplyCorrection}
-                      />
-                      <ProvenanceBadges
-                        references={selectedSequence.plannedHours.references}
-                        sourcesById={sourcesById}
-                      />
+                      {selectedSequence.plannedHours !== undefined ? (
+                        <>
+                          <InlineCorrectionField
+                            key={`sequences[${safeSequenceIndex}].plannedHours:${selectedSequence.plannedHours.value}`}
+                            id={`corr-seq-hours-${safeSequenceIndex}`}
+                            label="Durée séquence"
+                            fieldPath={`sequences[${safeSequenceIndex}].plannedHours`}
+                            value={selectedSequence.plannedHours.value}
+                            type="number"
+                            unit="h"
+                            disabled={isReadOnly}
+                            isSaving={isBusy}
+                            onSave={onApplyCorrection}
+                          />
+                          <ProvenanceBadges
+                            references={selectedSequence.plannedHours.references}
+                            sourcesById={sourcesById}
+                          />
+                        </>
+                      ) : (
+                        <p className="text-xs text-text-muted">
+                          Durée séquence : non précisée dans les sources officielles.
+                        </p>
+                      )}
                     </div>
 
                     {selectedSequence.objectives.length > 0 ? (
@@ -834,6 +902,7 @@ export function CurriculumReviewStep({
                 onSelectOfficialTotalCandidate={(value) =>
                   onApplyCorrection("approvedTotalsHours", value)
                 }
+                onAdoptConflictCandidate={onApplyCorrection}
               />
             ) : null}
 

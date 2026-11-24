@@ -8,6 +8,16 @@ export const subjectStatusSchema = z.enum(SUBJECT_STATUSES);
  * French validation messages live here (single source): the API boundary and
  * the React forms share this schema, so both speak the same French copy.
  */
+const moduleNumberInputSchema = z
+  .string()
+  .trim()
+  .max(16, "Le numéro de module ne peut pas dépasser 16 caractères.")
+  .refine(
+    (value) =>
+      value === "" || (/\d/.test(value) && /^[A-Za-z0-9]+(?:[-./][A-Za-z0-9]+)*$/.test(value)),
+    "Le numéro de module doit contenir au moins un chiffre (ex. 17, 01, M01).",
+  );
+
 export const subjectCreateInputSchema = z.object({
   code: z
     .string()
@@ -23,6 +33,7 @@ export const subjectCreateInputSchema = z.object({
     .trim()
     .min(1, "Le nom est obligatoire.")
     .max(200, "Le nom ne peut pas dépasser 200 caractères."),
+  moduleNumber: moduleNumberInputSchema.nullable().optional(),
   description: z
     .string()
     .trim()
@@ -48,6 +59,7 @@ export const subjectSchema = z.object({
   id: z.uuid(),
   code: z.string().min(2),
   name: z.string().min(1),
+  moduleNumber: z.string().nullable().default(null),
   description: z.string().nullable(),
   targetAudience: z.string().min(1),
   plannedHours: z.number().int().min(1),

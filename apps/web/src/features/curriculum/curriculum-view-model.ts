@@ -1,14 +1,22 @@
 import type {
+  AppliedCorrection,
   CurriculumIssue,
   CurriculumProposal,
   CurriculumVersionMetadata,
   ExtractedConflict,
+  ModuleOccurrenceKind,
+  ModuleProposal,
+  ModuleReconciliationStatus,
   ProvenanceReference,
   SourceCategory,
   SourceDocument,
 } from "@ipa/contracts";
 
-export const RESOLVABLE_ISSUE_CODES = new Set<string>(["unresolved_conflict"]);
+export const RESOLVABLE_ISSUE_CODES = new Set<string>([
+  "unresolved_conflict",
+  "duplicate_module_occurrence",
+  "module_title_collision",
+]);
 export const DOCUMENTABLE_WARNING_CODES = new Set<string>(["unmapped_content"]);
 export const ALWAYS_BLOCKING_EXTRACTION_CODES = new Set<string>([
   "empty_page",
@@ -20,6 +28,7 @@ export const ALWAYS_BLOCKING_EXTRACTION_CODES = new Set<string>([
 export interface SourceCategoryMeta {
   category: SourceCategory;
   shortLabel: string;
+  compactCode: string;
   label: string;
   description: string;
 }
@@ -28,6 +37,7 @@ export const SOURCE_CATEGORY_META: readonly SourceCategoryMeta[] = [
   {
     category: "pdm",
     shortLabel: "PDM",
+    compactCode: "PDM",
     label: "Programme d'Études / PDM",
     description:
       "Programme officiel : structure modulaire, séquences, volumes horaires officiels et compétences.",
@@ -35,16 +45,36 @@ export const SOURCE_CATEGORY_META: readonly SourceCategoryMeta[] = [
   {
     category: "guide_pedagogique",
     shortLabel: "Guide Pédagogique",
+    compactCode: "GP",
     label: "Guide Pédagogique",
     description: "Orientations méthodologiques, progression didactique et contraintes d'atelier.",
   },
   {
     category: "guide_evaluation",
     shortLabel: "Guide d'Évaluation",
+    compactCode: "GE",
     label: "Guide d'Évaluation",
     description: "Critères d'évaluation, grilles d'observation et exigences certificatives.",
   },
 ];
+
+export const RECONCILIATION_STATUS_LABELS: Record<ModuleReconciliationStatus, string> = {
+  confirmed: "Correspondance confirmée",
+  missing_source: "Source manquante",
+  conflict: "Conflit à résoudre",
+  unidentified_number: "Numéro non identifié",
+  potential_duplicate: "Doublon potentiel",
+};
+
+export const OCCURRENCE_KIND_LABELS: Record<ModuleOccurrenceKind, string> = {
+  pdm_definition: "Définition officielle (PDM)",
+  gp_presentation: "Fiche de présentation (GP)",
+  gp_planning: "Tableau pédagogique (GP)",
+  ge_analysis: "Analyse du programme (GE)",
+  ge_practical_spec: "Épreuve pratique (GE)",
+  ge_knowledge_spec: "Connaissances pratiques (GE)",
+  generic: "Section extraite",
+};
 
 export type OfficialTotalState =
   | {
@@ -63,6 +93,7 @@ export type OfficialTotalState =
 
 export interface HoursSummaryState {
   moduleHoursSum: number;
+  modulesWithMissingHoursCount: number;
   subjectPlannedHours: number;
   officialTotal: OfficialTotalState;
   totalHoursMismatchIssue?: CurriculumIssue;
@@ -107,16 +138,91 @@ export function partitionCurriculumIssues(issues: readonly CurriculumIssue[]): P
   return { openBlockers, resolvedBlockers, warnings };
 }
 
+export function getModuleDisplayNumber(module: ModuleProposal): string {
+  return module.moduleNumber?.value ?? module.code.value;
+}
+
+export function countModuleIssues(
+  moduleIndex: number,
+  issues: readonly CurriculumIssue[],
+): { openBlockers: number; warnings: number } {
+  const prefix = `modules[${moduleIndex}]`;
+  let openBlockers = 0;
+  let warnings = 0;
+  for (const issue of issues) {
+    if (!issue.fieldPath.startsWith(prefix)) continue;
+    if (isEffectiveBlockingIssue(issue)) {
+      if (isBlockingIssueOpen(issue)) openBlockers += 1;
+    } else {
+      warnings += 1;
+    }
+  }
+  return { openBlockers, warnings };
+}
+
+export function deriveModuleReconciliationStatus(
+  module: ModuleProposal,
+  moduleIndex: number,
+  issues: readonly CurriculumIssue[],
+): ModuleReconciliationStatus {
+  const prefix = `modules[${moduleIndex}]`;
+  const moduleIssues = issues.filter((issue) => issue.fieldPath.startsWith(prefix));
+  if (
+    moduleIssues.some(
+      (issue) =>
+        (issue.code === "unresolved_conflict" || issue.code === "module_title_collision") &&
+        isBlockingIssueOpen(issue),
+    )
+  ) {
+    return "conflict";
+  }
+  if (
+    moduleIssues.some(
+      (issue) => issue.code === "duplicate_module_occurrence" && isBlockingIssueOpen(issue),
+    )
+  ) {
+    return "potential_duplicate";
+  }
+  if (module.reconciliationStatus) {
+    return module.reconciliationStatus;
+  }
+  const coverage = module.sourceCoverage ?? [];
+  if (coverage.length > 0 && coverage.length < SOURCE_CATEGORY_META.length) {
+    return "missing_source";
+  }
+  return "confirmed";
+}
+
+export function indexAppliedCorrections(
+  corrections: readonly AppliedCorrection[] | undefined,
+): ReadonlyMap<string, AppliedCorrection> {
+  const map = new Map<string, AppliedCorrection>();
+  for (const correction of corrections ?? []) {
+    map.set(correction.fieldPath, correction);
+  }
+  return map;
+}
+
 /**
  * Separates official programme hours (`approvedTotalsHours` + official conflicts),
- * extracted module totals, and the Formateur's subject `plannedHours` (D-15).
+ * extracted module totals (never treating missing hours as 0), and the Formateur's
+ * subject `plannedHours` (D-15).
  */
 export function summarizeHoursState(
   proposal: CurriculumProposal,
   issues: readonly CurriculumIssue[],
   subjectPlannedHours: number,
 ): HoursSummaryState {
-  const moduleHoursSum = proposal.modules.reduce((sum, mod) => sum + mod.plannedHours.value, 0);
+  let moduleHoursSum = 0;
+  let modulesWithMissingHoursCount = 0;
+  for (const mod of proposal.modules) {
+    if (mod.plannedHours !== undefined) {
+      moduleHoursSum += mod.plannedHours.value;
+    } else {
+      modulesWithMissingHoursCount += 1;
+    }
+  }
+
   const officialConflict = proposal.conflicts.find(
     (conflict) => conflict.fieldPath === "approvedTotalsHours",
   );
@@ -143,6 +249,7 @@ export function summarizeHoursState(
 
   return {
     moduleHoursSum,
+    modulesWithMissingHoursCount,
     subjectPlannedHours,
     officialTotal,
     totalHoursMismatchIssue: issues.find((issue) => issue.code === "total_hours_mismatch"),

@@ -6,10 +6,18 @@ import {
   type CurriculumValidationReport,
   type ProvenanceReference,
 } from "@ipa/contracts";
+import { normalizeModuleNumber, normalizeTitleForComparison } from "./module-identity.js";
 
 export interface CurriculumValidationContext {
   subjectPlannedHours?: number;
 }
+
+const WARNING_CODES = new Set<CurriculumIssueCode>([
+  "instructor_defined_code",
+  "unmapped_content",
+  "subject_hours_discrepancy",
+  "missing_module_source",
+]);
 
 function makeIssue(
   code: CurriculumIssueCode,
@@ -19,17 +27,38 @@ function makeIssue(
 ): CurriculumIssue {
   return {
     code,
-    severity:
-      code === "instructor_defined_code" ||
-      code === "unmapped_content" ||
-      code === "subject_hours_discrepancy"
-        ? "warning"
-        : "blocking",
+    severity: WARNING_CODES.has(code) ? "warning" : "blocking",
     fieldPath,
     message: CURRICULUM_ISSUE_MESSAGES[code],
     references,
     competingReferences,
   };
+}
+
+function dedupeReferences(refs: readonly ProvenanceReference[]): ProvenanceReference[] {
+  const seen = new Set<string>();
+  const unique: ProvenanceReference[] = [];
+  for (const ref of refs) {
+    const key = `${ref.documentId}:${ref.documentVersionId}:${ref.location}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(ref);
+    }
+  }
+  return unique;
+}
+
+function moduleMatchesCode(
+  module: CurriculumProposal["modules"][number],
+  sequenceModuleCode: string,
+): boolean {
+  if (module.code.value === sequenceModuleCode) return true;
+  if (module.moduleNumber?.value === sequenceModuleCode) return true;
+  const modNorm =
+    module.normalizedModuleNumber ??
+    normalizeModuleNumber(module.moduleNumber?.value ?? module.code.value);
+  const seqNorm = normalizeModuleNumber(sequenceModuleCode);
+  return modNorm !== null && seqNorm !== null && modNorm === seqNorm;
 }
 
 /** Pure deterministic validation of an extracted curriculum proposal (spec4 §3.4). */
@@ -41,18 +70,59 @@ export function validateCurriculumProposal(
   const referencedFields: Array<{ path: string; references: ProvenanceReference[] }> = [];
 
   proposal.modules.forEach((module, index) => {
+    if (module.moduleNumber !== undefined) {
+      referencedFields.push({
+        path: `modules[${index}].moduleNumber`,
+        references: module.moduleNumber.references,
+      });
+    }
     referencedFields.push(
       { path: `modules[${index}].code`, references: module.code.references },
       { path: `modules[${index}].title`, references: module.title.references },
-      { path: `modules[${index}].plannedHours`, references: module.plannedHours.references },
     );
+    if (module.competencyStatement !== undefined) {
+      referencedFields.push({
+        path: `modules[${index}].competencyStatement`,
+        references: module.competencyStatement.references,
+      });
+    }
+    if (module.plannedHours !== undefined) {
+      referencedFields.push({
+        path: `modules[${index}].plannedHours`,
+        references: module.plannedHours.references,
+      });
+    }
+    if (module.evaluationDurationHours !== undefined) {
+      referencedFields.push({
+        path: `modules[${index}].evaluationDurationHours`,
+        references: module.evaluationDurationHours.references,
+      });
+    }
+    (module.objectives ?? []).forEach((objective, objIndex) => {
+      referencedFields.push({
+        path: `modules[${index}].objectives[${objIndex}]`,
+        references: objective.references,
+      });
+    });
+    (module.competencyCodes ?? []).forEach((code, codeIndex) => {
+      referencedFields.push({
+        path: `modules[${index}].competencyCodes[${codeIndex}]`,
+        references: code.references,
+      });
+    });
+    (module.evaluationCriteriaCodes ?? []).forEach((code, codeIndex) => {
+      referencedFields.push({
+        path: `modules[${index}].evaluationCriteriaCodes[${codeIndex}]`,
+        references: code.references,
+      });
+    });
   });
+
   proposal.sequences.forEach((sequence, index) => {
     referencedFields.push(
       { path: `sequences[${index}].code`, references: sequence.code.references },
       { path: `sequences[${index}].moduleCode`, references: sequence.moduleCode.references },
       { path: `sequences[${index}].title`, references: sequence.title.references },
-      { path: `sequences[${index}].plannedHours`, references: sequence.plannedHours.references },
       ...sequence.objectives.map((objective, objectiveIndex) => ({
         path: `sequences[${index}].objectives[${objectiveIndex}]`,
         references: objective.references,
@@ -72,13 +142,21 @@ export function validateCurriculumProposal(
         },
       ]),
     );
+    if (sequence.plannedHours !== undefined) {
+      referencedFields.push({
+        path: `sequences[${index}].plannedHours`,
+        references: sequence.plannedHours.references,
+      });
+    }
   });
+
   proposal.competencies.forEach((competency, index) => {
     referencedFields.push(
       { path: `competencies[${index}].code`, references: competency.code.references },
       { path: `competencies[${index}].description`, references: competency.description.references },
     );
   });
+
   proposal.evaluationCriteria.forEach((criterion, index) => {
     referencedFields.push(
       { path: `evaluationCriteria[${index}].code`, references: criterion.code.references },
@@ -88,6 +166,7 @@ export function validateCurriculumProposal(
       },
     );
   });
+
   if (proposal.approvedTotalsHours !== undefined) {
     referencedFields.push({
       path: "approvedTotalsHours",
@@ -101,7 +180,9 @@ export function validateCurriculumProposal(
     }
   }
 
+  const conflictPaths = new Set<string>();
   for (const conflict of proposal.conflicts) {
+    conflictPaths.add(conflict.fieldPath);
     issues.push(
       makeIssue(
         "unresolved_conflict",
@@ -112,11 +193,90 @@ export function validateCurriculumProposal(
     );
   }
 
+  // If the subject targets a specific official module number, it must be found in the sources.
+  if (proposal.targetModuleNumber !== undefined && proposal.modules.length === 0) {
+    issues.push(makeIssue("target_module_not_found", "targetModuleNumber", []));
+  }
+
+  // Case E: Unassigned module occurrences without an identified/assigned official module number
+  (proposal.unassignedOccurrences ?? []).forEach((occurrence, index) => {
+    if (!occurrence.assignedModuleNumber) {
+      issues.push(
+        makeIssue("unidentified_module_number", `unassignedOccurrences[${index}]`, [
+          occurrence.reference,
+        ]),
+      );
+    }
+  });
+
+  // Case F: Duplicate occurrences of the same section kind within the same document version
+  const occurrencesById = new Map(
+    (proposal.moduleOccurrences ?? []).map((occ) => [occ.id, occ] as const),
+  );
   proposal.modules.forEach((module, index) => {
-    const total = proposal.sequences
-      .filter((sequence) => sequence.moduleCode.value === module.code.value)
-      .reduce((sum, sequence) => sum + sequence.plannedHours.value, 0);
-    if (total !== module.plannedHours.value) {
+    const occs = (module.occurrenceIds ?? [])
+      .map((id) => occurrencesById.get(id))
+      .filter((occ): occ is NonNullable<typeof occ> => occ !== undefined);
+    const byDocAndKind = new Map<string, typeof occs>();
+    for (const occ of occs) {
+      const key = `${occ.reference.documentVersionId}:${occ.kind}`;
+      const list = byDocAndKind.get(key) ?? [];
+      list.push(occ);
+      byDocAndKind.set(key, list);
+    }
+    const duplicateRefs: ProvenanceReference[] = [];
+    for (const list of byDocAndKind.values()) {
+      if (list.length > 1) {
+        duplicateRefs.push(...list.map((item) => item.reference));
+      }
+    }
+    if (duplicateRefs.length > 0) {
+      issues.push(
+        makeIssue(
+          "duplicate_module_occurrence",
+          `modules[${index}].moduleNumber`,
+          [],
+          dedupeReferences(duplicateRefs),
+        ),
+      );
+    }
+  });
+
+  // Case D: Same normalized module title appearing under distinct official module numbers
+  const modulesByTitle = new Map<string, number[]>();
+  proposal.modules.forEach((module, index) => {
+    const normTitle = normalizeTitleForComparison(module.title.value);
+    if (normTitle.length < 4) return;
+    const list = modulesByTitle.get(normTitle) ?? [];
+    list.push(index);
+    modulesByTitle.set(normTitle, list);
+  });
+  for (const indices of modulesByTitle.values()) {
+    if (indices.length < 2) continue;
+    const competingRefs = dedupeReferences(
+      indices.flatMap((idx) => proposal.modules[idx]!.title.references),
+    );
+    issues.push(
+      makeIssue("module_title_collision", `modules[${indices[0]}].title`, [], competingRefs),
+    );
+  }
+
+  // Module-to-sequence hours reconciliation: never treat absent sequence breakdown as 0.
+  proposal.modules.forEach((module, index) => {
+    if (module.plannedHours === undefined) return;
+    const childSequences = proposal.sequences.filter((sequence) =>
+      moduleMatchesCode(module, sequence.moduleCode.value),
+    );
+    if (childSequences.length === 0) return;
+
+    const anyMissingSequenceHours = childSequences.some(
+      (sequence) => sequence.plannedHours === undefined,
+    );
+    const knownSum = childSequences.reduce(
+      (sum, sequence) => sum + (sequence.plannedHours?.value ?? 0),
+      0,
+    );
+    if (anyMissingSequenceHours || knownSum !== module.plannedHours.value) {
       issues.push(
         makeIssue(
           "module_hours_mismatch",
@@ -127,17 +287,33 @@ export function validateCurriculumProposal(
     }
   });
 
+  // Official programme total reconciliation (D-15): never treat missing module hours as 0.
   if (proposal.approvedTotalsHours !== undefined) {
     const officialTotal = proposal.approvedTotalsHours.value;
-    const total = proposal.modules.reduce((sum, module) => sum + module.plannedHours.value, 0);
-    if (total !== officialTotal) {
+    const knownModuleSum = proposal.modules.reduce(
+      (sum, module) => sum + (module.plannedHours?.value ?? 0),
+      0,
+    );
+    const missingUnconflictedModuleHours = proposal.modules.some(
+      (module, index) =>
+        module.plannedHours === undefined && !conflictPaths.has(`modules[${index}].plannedHours`),
+    );
+    const allModulesHaveHours = proposal.modules.every(
+      (module) => module.plannedHours !== undefined,
+    );
+
+    if (
+      (allModulesHaveHours && knownModuleSum !== officialTotal) ||
+      knownModuleSum > officialTotal ||
+      missingUnconflictedModuleHours
+    ) {
       issues.push(
         makeIssue(
           "total_hours_mismatch",
           "approvedTotalsHours",
           proposal.approvedTotalsHours.references.length > 0
             ? proposal.approvedTotalsHours.references
-            : proposal.modules.flatMap((module) => module.plannedHours.references),
+            : proposal.modules.flatMap((module) => module.plannedHours?.references ?? []),
         ),
       );
     }
@@ -193,7 +369,7 @@ export function validateCurriculumProposal(
   });
 
   proposal.sequences.forEach((sequence, index) => {
-    if (!proposal.modules.some((module) => module.code.value === sequence.moduleCode.value)) {
+    if (!proposal.modules.some((module) => moduleMatchesCode(module, sequence.moduleCode.value))) {
       issues.push(
         makeIssue(
           "sequence_outside_module",
@@ -218,10 +394,15 @@ export function validateCurriculumProposal(
 }
 
 /**
- * Only contradictory sources may be closed by a documented Formateur decision (spec4 §3.3).
+ * Only contradictory sources and documented cross-document ambiguities may be closed
+ * by a documented Formateur decision (spec4 §3.3).
  * Deterministic validation failures need corrected data and a fresh revalidation.
  */
-export const RESOLVABLE_ISSUE_CODES = new Set(["unresolved_conflict"]);
+export const RESOLVABLE_ISSUE_CODES = new Set([
+  "unresolved_conflict",
+  "duplicate_module_occurrence",
+  "module_title_collision",
+]);
 
 /** Issues produced outside deterministic revalidation must be carried forward. */
 export const EXTRACTION_ISSUE_CODES = new Set([
@@ -230,6 +411,7 @@ export const EXTRACTION_ISSUE_CODES = new Set([
   "empty_or_scanned_page",
   "malformed_page",
   "missing_source_category",
+  "missing_module_source",
 ]);
 
 /** Legacy or extraction issue codes that must always block approval regardless of stored severity. */

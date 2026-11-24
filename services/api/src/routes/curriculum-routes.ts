@@ -28,6 +28,7 @@ import {
   CurriculumApprovalStaleError,
   getCurriculumProposal,
   getCurriculumVersion,
+  listCurriculumCorrections,
   listCurriculumIssues,
   listCurriculumVersions,
   listSourceDocuments,
@@ -44,6 +45,7 @@ import {
 } from "../services/subject-access.js";
 import { resolveStorageRoot } from "../services/storage-paths.js";
 import { storeSourceReplacement, storeUploadedSource } from "../services/source-upload-service.js";
+import { getSubject } from "../services/subjects-service.js";
 
 const subjectParamsSchema = z.object({ subjectId: z.uuid() });
 const versionParamsSchema = z.object({ versionId: z.uuid() });
@@ -173,6 +175,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
         const { subjectId } = req.validated?.params as { subjectId: string };
         const actorId = requireSession(req).sub;
         await assertSubjectAccess(deps.db, actorId, subjectId);
+        const subject = await getSubject(deps.db, actorId, subjectId);
         const documents = await listSourceDocuments(deps.db, subjectId);
         if (documents.length === 0) {
           throw new AppError(
@@ -245,6 +248,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
         const { proposal, warnings } = buildCurriculumProposal({
           subjectId,
           sources: parsedSources,
+          targetModuleNumber: subject.moduleNumber,
         });
         const sourceSetHash = computeSourceSetHashFromRecords(documents);
         const draft = await createCurriculumDraft(deps.db, {
@@ -262,6 +266,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
             proposal,
             issues,
             ...(version ? { version: toVersionMetadata(version) } : {}),
+            appliedCorrections: [],
           }),
         );
       } catch (error) {
@@ -283,12 +288,14 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           throw new AppError(404, "NOT_FOUND", "Version de curriculum introuvable.", []);
         }
         const issues = await listCurriculumIssues(deps.db, versionId);
+        const appliedCorrections = await listCurriculumCorrections(deps.db, versionId);
         res.status(200).json(
           extractionResponseSchema.parse({
             versionId,
             proposal,
             issues,
             version: toVersionMetadata(version),
+            appliedCorrections,
           }),
         );
       } catch (error) {
@@ -318,12 +325,14 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           throw new AppError(404, "NOT_FOUND", "Version de curriculum introuvable.", []);
         }
         const issues = await listCurriculumIssues(deps.db, versionId);
+        const appliedCorrections = await listCurriculumCorrections(deps.db, versionId);
         res.status(200).json(
           extractionResponseSchema.parse({
             versionId,
             proposal,
             issues,
             version: toVersionMetadata(version),
+            appliedCorrections,
           }),
         );
       } catch (error) {

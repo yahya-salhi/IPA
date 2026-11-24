@@ -85,6 +85,13 @@ export function HoursReconciliationCard({
           </span>
         </div>
 
+        {summary.modulesWithMissingHoursCount > 0 ? (
+          <p className="text-xs text-text-muted">
+            {summary.modulesWithMissingHoursCount} module(s) sans durée validée (non compté(s) comme
+            0 h).
+          </p>
+        ) : null}
+
         {summary.totalHoursMismatchIssue ? (
           <div
             role="alert"

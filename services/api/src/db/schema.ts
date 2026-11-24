@@ -52,6 +52,7 @@ export const subjects = pgTable("subjects", {
   id: uuid("id").primaryKey().defaultRandom(),
   code: text("code").notNull().unique(),
   name: text("name").notNull(),
+  moduleNumber: text("module_number"),
   description: text("description"),
   targetAudience: text("target_audience").notNull(),
   plannedHours: integer("planned_hours").notNull(),
@@ -150,14 +151,22 @@ export const modules = pgTable(
     curriculumVersionId: uuid("curriculum_version_id")
       .notNull()
       .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    moduleNumber: text("module_number"),
+    normalizedModuleNumber: text("normalized_module_number"),
     code: text("code").notNull(),
     title: text("title").notNull(),
-    plannedHours: doublePrecision("planned_hours").notNull(),
+    plannedHours: doublePrecision("planned_hours"),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("modules_version_idx").on(table.curriculumVersionId)],
+  (table) => [
+    index("modules_version_idx").on(table.curriculumVersionId),
+    index("modules_version_norm_number_idx").on(
+      table.curriculumVersionId,
+      table.normalizedModuleNumber,
+    ),
+  ],
 );
 
 export const sequences = pgTable(
@@ -169,7 +178,7 @@ export const sequences = pgTable(
       .references(() => modules.id, { onDelete: "cascade" }),
     code: text("code").notNull(),
     title: text("title").notNull(),
-    plannedHours: doublePrecision("planned_hours").notNull(),
+    plannedHours: doublePrecision("planned_hours"),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

@@ -18,6 +18,7 @@ interface CurriculumIssuesPanelProps {
   isBusy: boolean;
   onResolveIssue: (issueId: string, decision: string) => Promise<void>;
   onSelectOfficialTotalCandidate: (value: number) => Promise<void>;
+  onAdoptConflictCandidate?: (fieldPath: string, value: string | number) => Promise<void>;
 }
 
 function ConflictResolutionForm({
@@ -93,6 +94,7 @@ export function CurriculumIssuesPanel({
   isBusy,
   onResolveIssue,
   onSelectOfficialTotalCandidate,
+  onAdoptConflictCandidate,
 }: CurriculumIssuesPanelProps) {
   const { openBlockers, resolvedBlockers, warnings } = partitionCurriculumIssues(issues);
 
@@ -117,6 +119,12 @@ export function CurriculumIssuesPanel({
               const conflict = proposal.conflicts.find((c) => c.fieldPath === issue.fieldPath);
               const isApprovedTotalsConflict =
                 issue.code === "unresolved_conflict" && issue.fieldPath === "approvedTotalsHours";
+              const isModuleConflict =
+                issue.code === "unresolved_conflict" &&
+                conflict !== undefined &&
+                !isApprovedTotalsConflict &&
+                Boolean(onAdoptConflictCandidate);
+              const isNumericModuleConflict = /\.plannedHours$/.test(issue.fieldPath);
               const isResolvable = RESOLVABLE_ISSUE_CODES.has(issue.code) && Boolean(issue.id);
 
               return (
@@ -173,6 +181,43 @@ export function CurriculumIssuesPanel({
                             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface-secondary px-3 text-xs font-medium text-text-primary transition-colors hover:bg-primary-cobalt-light hover:text-primary-cobalt disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             <span>Retenir {candidate.value} h</span>
+                            <span className="font-mono text-text-muted">
+                              ({formatProvenanceLabel(candidate.reference, sourcesById)})
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {isModuleConflict && conflict && onAdoptConflictCandidate ? (
+                    <div className="rounded-md border border-border bg-surface p-2.5 text-text-primary space-y-2">
+                      <p className="font-medium text-xs">
+                        Valeurs concurrentes issues des sources officielles :
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {conflict.values.map((candidate) => (
+                          <button
+                            key={`${candidate.value}:${candidate.reference.documentVersionId}:${candidate.reference.location}`}
+                            type="button"
+                            disabled={isReadOnly || isBusy}
+                            onClick={() => {
+                              const nextValue = isNumericModuleConflict
+                                ? Number(candidate.value)
+                                : candidate.value;
+                              if (
+                                !isNumericModuleConflict ||
+                                (typeof nextValue === "number" && Number.isFinite(nextValue))
+                              ) {
+                                void onAdoptConflictCandidate(issue.fieldPath, nextValue);
+                              }
+                            }}
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-surface-secondary px-3 py-1 text-left text-xs font-medium text-text-primary transition-colors hover:bg-primary-cobalt-light hover:text-primary-cobalt disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <span>
+                              Retenir{" "}
+                              {isNumericModuleConflict ? `${candidate.value} h` : candidate.value}
+                            </span>
                             <span className="font-mono text-text-muted">
                               ({formatProvenanceLabel(candidate.reference, sourcesById)})
                             </span>

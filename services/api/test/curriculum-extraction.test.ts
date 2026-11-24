@@ -26,6 +26,7 @@ import type { Db } from "../src/db/client.js";
 import {
   auditEvents,
   curriculumVersions,
+  modules,
   sourceDocumentVersions,
   subjects,
 } from "../src/db/schema.js";
@@ -185,8 +186,10 @@ describe("curriculum extraction and review API", () => {
     const result = await extract();
     const proposal: CurriculumProposal = result.proposal;
 
-    expect(proposal.modules[0]?.code.value).toBe("Module 1 Maintenance");
-    expect(proposal.modules[0]?.plannedHours.value).toBe(100);
+    expect(proposal.modules[0]?.moduleNumber?.value).toBe("1");
+    expect(proposal.modules[0]?.code.value).toBe("1");
+    expect(proposal.modules[0]?.title.value).toBe("Maintenance");
+    expect(proposal.modules[0]?.plannedHours?.value).toBe(100);
     expect(proposal.sequences[0]?.title.value).toBe("Séquence 1 Diagnostic");
     expect(proposal.competencies[0]?.code.value).toBe("C01");
     expect(proposal.modules[0]?.code.references[0]?.documentVersionId).toBe(document.versionId);
@@ -207,7 +210,15 @@ describe("curriculum extraction and review API", () => {
     expect(after.status).toBe(200);
     const detail = extractionResponseSchema.parse(after.body);
     expect(detail.proposal.modules[0]?.title.value).toBe("Maintenance corrigée");
-    expect(detail.proposal.modules[0]?.code.value).toBe("Module 1 Maintenance");
+    expect(detail.proposal.modules[0]?.code.value).toBe("1");
+    expect(detail.appliedCorrections).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          fieldPath: "modules[0].title",
+          value: "Maintenance corrigée",
+        }),
+      ]),
+    );
   });
 
   it("enregistre la décision documentée sur un signalement", async () => {
@@ -270,6 +281,13 @@ describe("curriculum extraction and review API", () => {
         {
           kind: "text",
           text: "Durée 100 heures",
+          location: "page 1",
+          heading_path: [],
+          table: null,
+        },
+        {
+          kind: "text",
+          text: "Séquence 1 Diagnostic (40 h)",
           location: "page 1",
           heading_path: [],
           table: null,
@@ -536,6 +554,13 @@ describe("curriculum extraction and review API", () => {
     parser = onlyPdm([
       {
         kind: "text",
+        text: "Durée totale : 150 heures",
+        location: "page 1",
+        heading_path: [],
+        table: null,
+      },
+      {
+        kind: "text",
         text: "Module 1 Maintenance",
         location: "page 1",
         heading_path: [],
@@ -544,7 +569,7 @@ describe("curriculum extraction and review API", () => {
       { kind: "text", text: "Durée 100 heures", location: "page 1", heading_path: [], table: null },
       {
         kind: "text",
-        text: "Séquence 1 Diagnostic",
+        text: "Séquence 1 Diagnostic (40 h)",
         location: "page 1",
         heading_path: [],
         table: null,
@@ -996,5 +1021,304 @@ describe("curriculum extraction and review API", () => {
     expect(errorLogs[0]?.documentId).toBeTruthy();
     expect(JSON.stringify(errorLogs[0])).toContain("ECONNREFUSED");
     expect(JSON.stringify(errorLogs[0])).not.toContain("%PDF-1.4");
+  });
+
+  it("réconcilie 3 sources officielles (PE, GP, GE), persiste module_number/planned_hours NULL sur conflit et résout un Cas E sans altérer la source", async () => {
+    parser = {
+      parse: async ({ filename }) => {
+        if (filename.startsWith("PDM")) {
+          return {
+            kind: "pdf",
+            parser_version: "1.0.0",
+            page_count: 2,
+            warnings: [],
+            elements: [
+              {
+                kind: "text",
+                text: "DEUXIÈME PARTIE : OBJECTIFS ET STANDARDS\nMODULE N°01 : ANALYSER LA FONCTION DE TRAVAIL\nDurée : 30 h",
+                location: "page 11",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N°15 : UTILISER DES OUTILS\nDurée : 75 h",
+                location: "page 31",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N° : ??? : Maintenance imprimantes\nDurée : 20 h",
+                location: "page 32",
+                heading_path: [],
+                table: null,
+              },
+            ],
+          };
+        }
+        if (filename.includes("pedagogique")) {
+          return {
+            kind: "pdf",
+            parser_version: "1.0.0",
+            page_count: 2,
+            warnings: [],
+            elements: [
+              {
+                kind: "text",
+                text: "MODULE N°01\nTITRE :\nMétier et formation\nDurée : 30 heures\nCOMPÉTENCE :\nAnalyser la fonction de travail",
+                location: "page 18",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N° :15\nTITRE :\nMini projet\nDurée : 75 heures\nCOMPÉTENCE :\nUtiliser des outils",
+                location: "page 105",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "Module N° 15 Code : EL-02-2001\nTitre : Mini projet. Durée : 90 heures\nEnoncé de compétence : Utiliser des outils",
+                location: "page 108",
+                heading_path: [],
+                table: null,
+              },
+            ],
+          };
+        }
+        return {
+          kind: "pdf",
+          parser_version: "1.0.0",
+          page_count: 2,
+          warnings: [],
+          elements: [
+            {
+              kind: "text",
+              text: "ANALYSE DU PROGRAMME (OBJECTIF DECOMPORTEMENT)\nModule N° 01 : Métier et formation. Durée de l’évaluation : 2 h\nÉnoncée de la compétence : Analyser la fonction de travail",
+              location: "page 13",
+              heading_path: [],
+              table: null,
+            },
+            {
+              kind: "text",
+              text: "ANALYSE DU PROGRAMME (OBJECTIF DECOMPORTEMENT)\nCompétence N° 15 : Mini projet. Durée de l’évaluation : 4.5 h\nÉnoncée de la compétence : Utiliser des outils",
+              location: "page 124",
+              heading_path: [],
+              table: null,
+            },
+          ],
+        };
+      },
+    };
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+    const extracted = await extract();
+
+    expect(extracted.proposal.modules).toHaveLength(2);
+    expect(extracted.proposal.modules[0]?.reconciliationStatus).toBe("confirmed");
+    expect(extracted.proposal.modules[0]?.plannedHours?.value).toBe(30);
+    expect(extracted.proposal.modules[1]?.reconciliationStatus).toBe("conflict");
+    expect(extracted.proposal.modules[1]?.plannedHours).toBeUndefined();
+    expect(extracted.proposal.modules[1]?.evaluationDurationHours?.value).toBe(4.5);
+    expect(extracted.proposal.unassignedOccurrences).toHaveLength(1);
+
+    // Vérification directe en base : module_number, normalized_module_number et planned_hours NULL (jamais 0).
+    const dbModules = await db
+      .select()
+      .from(modules)
+      .where(eq(modules.curriculumVersionId, extracted.versionId));
+    const dbMod1 = dbModules.find((row) => row.normalizedModuleNumber === "1");
+    const dbMod15 = dbModules.find((row) => row.normalizedModuleNumber === "15");
+    expect(dbMod1?.moduleNumber).toBe("01");
+    expect(dbMod1?.plannedHours).toBe(30);
+    expect(dbMod15?.moduleNumber).toBe("15");
+    expect(dbMod15?.plannedHours).toBeNull();
+
+    // L'approbation est bloquée tant que le conflit M15 et le Cas E ne sont pas réglés.
+    const blockedApprove = await request(app)
+      .post(`/api/curriculum/versions/${extracted.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({});
+    expect(blockedApprove.status).toBe(409);
+
+    // Impossible d'inventer une durée non candidate (ex. 82 h) sur modules[1].plannedHours en conflit.
+    const inventedHours = await request(app)
+      .patch(`/api/curriculum/versions/${extracted.versionId}/corrections`)
+      .set("Cookie", cookie)
+      .send({ fieldPath: "modules[1].plannedHours", value: 82 });
+    expect(inventedHours.status).toBe(400);
+
+    // Adopter une valeur officielle candidate (75 h) conserve la provenance officielle.
+    const adoptCandidate = await request(app)
+      .patch(`/api/curriculum/versions/${extracted.versionId}/corrections`)
+      .set("Cookie", cookie)
+      .send({ fieldPath: "modules[1].plannedHours", value: 75 });
+    expect(adoptCandidate.status).toBe(200);
+    const adopted = extractionResponseSchema.parse(adoptCandidate.body);
+    expect(adopted.proposal.modules[1]?.plannedHours?.value).toBe(75);
+    expect(adopted.proposal.modules[1]?.plannedHours?.references[0]?.location).toBe("page 31");
+
+    // Résoudre le conflit de durée avec décision documentée.
+    const conflictIssue = adopted.issues.find(
+      (i) => i.code === "unresolved_conflict" && i.fieldPath === "modules[1].plannedHours",
+    );
+    expect(conflictIssue?.id).toBeTruthy();
+    const resolveConflict = await request(app)
+      .post(`/api/curriculum/issues/${conflictIssue!.id}/resolve`)
+      .set("Cookie", cookie)
+      .send({ decision: "Le PDM page 31 et la fiche GP page 105 (75 h) font foi." });
+    expect(resolveConflict.status).toBe(200);
+
+    // Attribution documentée du Cas E sans modifier la preuve source (rawModuleNumber reste undefined).
+    const assignCaseE = await request(app)
+      .patch(`/api/curriculum/versions/${extracted.versionId}/corrections`)
+      .set("Cookie", cookie)
+      .send({ fieldPath: "unassignedOccurrences[0].assignedModuleNumber", value: "22" });
+    expect(assignCaseE.status).toBe(200);
+    const assigned = extractionResponseSchema.parse(assignCaseE.body);
+    expect(assigned.proposal.unassignedOccurrences[0]?.rawModuleNumber).toBeUndefined();
+    expect(assigned.proposal.unassignedOccurrences[0]?.assignedModuleNumber).toBe("22");
+    expect(assigned.issues.some((i) => i.code === "unidentified_module_number")).toBe(false);
+    expect(assigned.appliedCorrections?.map((c) => c.fieldPath)).toEqual([
+      "modules[1].plannedHours",
+      "unassignedOccurrences[0].assignedModuleNumber",
+    ]);
+
+    // Approbation désormais autorisée une fois tous les blocages résolus/corrigés.
+    const approved = await request(app)
+      .post(`/api/curriculum/versions/${extracted.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({ note: "Conflit M15 arbitré et Cas E attribué." });
+    expect(approved.status).toBe(200);
+    expect(approved.body.status).toBe("approved");
+  });
+
+  it("cible uniquement le module configuré sur la matière (moduleNumber='17') et approuve sans subir les blocages d'autres modules", async () => {
+    const suffix = randomUUID().slice(0, 6).toUpperCase();
+    const createdRes = await request(app)
+      .post("/api/subjects")
+      .set("Cookie", cookie)
+      .send({
+        code: `HARD-${suffix}`,
+        name: "Maintenance Hard des PC",
+        moduleNumber: "17",
+        targetAudience: "Apprenants BTP",
+        plannedHours: 150,
+      });
+    expect(createdRes.status).toBe(201);
+    expect(createdRes.body.moduleNumber).toBe("17");
+    const targetedSubjectId = createdRes.body.id as string;
+
+    for (const category of ["pdm", "guide_pedagogique", "guide_evaluation"] as const) {
+      const up = await request(app)
+        .post(sourceUrl(targetedSubjectId))
+        .set("Cookie", cookie)
+        .set("Content-Type", "application/pdf")
+        .query({ filename: `${category}.pdf`, category })
+        .send(PDF);
+      expect(up.status).toBe(201);
+    }
+
+    parser = {
+      parse: async ({ filename }) => {
+        if (filename.startsWith("pdm")) {
+          return {
+            kind: "pdf",
+            parser_version: "1.0.0",
+            page_count: 2,
+            warnings: [],
+            elements: [
+              {
+                kind: "text",
+                text: "MODULE N°15 : UTILISER DES OUTILS\nDurée : 75 h",
+                location: "page 1",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N°17 : RÉALISER DES ACTIVITÉS DE DÉPANNAGE DES SYSTÈMES INFORMATIQUES\nDurée : 150 h",
+                location: "page 2",
+                heading_path: [],
+                table: null,
+              },
+            ],
+          };
+        }
+        if (filename.includes("pedagogique")) {
+          return {
+            kind: "pdf",
+            parser_version: "1.0.0",
+            page_count: 2,
+            warnings: [],
+            elements: [
+              // Conflit 90h sur Module 15 (hors cible)
+              {
+                kind: "text",
+                text: "Module N° 15 Code : EL-02-2001\nTitre : Mini projet. Durée : 90 heures",
+                location: "page 1",
+                heading_path: [],
+                table: null,
+              },
+              {
+                kind: "text",
+                text: "MODULE N° :17\nTITRE :\nMaintenance Hard des PC\nDurée : 150 heures\nCOMPÉTENCE :\nRéaliser des activités de dépannage des systèmes informatiques",
+                location: "page 2",
+                heading_path: [],
+                table: null,
+              },
+            ],
+          };
+        }
+        return {
+          kind: "pdf",
+          parser_version: "1.0.0",
+          page_count: 2,
+          warnings: [
+            // Page vide dans Module 15 (page 1), hors Module 17 (page 2)
+            { code: "empty_page", severity: "blocking", message: "Page vide", location: "page 1" },
+          ],
+          elements: [
+            {
+              kind: "text",
+              text: "ANALYSE DU PROGRAMME\nCompétence N° 15 : Mini projet. Durée de l’évaluation : 4.5 h",
+              location: "page 1",
+              heading_path: [],
+              table: null,
+            },
+            {
+              kind: "text",
+              text: "ANALYSE DU PROGRAMME\nCompétence N° 17 Durée de l’évaluation : 6 h\nÉnoncée de la compétence : Réaliser des activités de dépannage des systèmes informatiques",
+              location: "page 2",
+              heading_path: [],
+              table: null,
+            },
+          ],
+        };
+      },
+    };
+    app = buildApp();
+    cookie = await login(app, formateurUsername, formateurPassword);
+
+    const extRes = await request(app)
+      .post(extractUrl(targetedSubjectId))
+      .set("Cookie", cookie)
+      .send();
+    expect(extRes.status).toBe(201);
+    const extracted = extractionResponseSchema.parse(extRes.body);
+    expect(extracted.proposal.targetModuleNumber).toBe("17");
+    expect(extracted.proposal.modules).toHaveLength(1);
+    expect(extracted.proposal.modules[0]?.moduleNumber?.value).toBe("17");
+    expect(extracted.proposal.modules[0]?.plannedHours?.value).toBe(150);
+    expect(extracted.issues).toEqual([]);
+
+    const approveRes = await request(app)
+      .post(`/api/curriculum/versions/${extracted.versionId}/approve`)
+      .set("Cookie", cookie)
+      .send({ note: "Module 17 validé" });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.status).toBe("approved");
   });
 });

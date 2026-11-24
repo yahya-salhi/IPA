@@ -11,12 +11,20 @@ import { subjectKeys } from "./subject-keys";
 const EMPTY_VALUES: SubjectCreateInput = {
   code: "",
   name: "",
+  moduleNumber: "",
   description: "",
   targetAudience: "",
   plannedHours: 0,
 };
 
-const FIELD_NAMES = ["code", "name", "description", "targetAudience", "plannedHours"] as const;
+const FIELD_NAMES = [
+  "code",
+  "name",
+  "moduleNumber",
+  "description",
+  "targetAudience",
+  "plannedHours",
+] as const;
 type FormFieldName = (typeof FIELD_NAMES)[number];
 
 function isFormFieldName(value: string): value is FormFieldName {
@@ -47,6 +55,7 @@ export function SubjectFormPage() {
         ? {
             code: subjectData.code,
             name: subjectData.name,
+            moduleNumber: subjectData.moduleNumber ?? "",
             description: subjectData.description ?? "",
             targetAudience: subjectData.targetAudience,
             plannedHours: subjectData.plannedHours,
@@ -208,12 +217,37 @@ export function SubjectFormPage() {
           </div>
         </div>
 
-        <div>
-          <label htmlFor="name" className="mb-1 block text-xs font-medium text-text-primary">
-            Nom
-          </label>
-          <input id="name" type="text" {...register("name")} className={inputClasses} />
-          {errors.name ? <p className={errorTextClasses}>{errors.name.message}</p> : null}
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div>
+            <label htmlFor="name" className="mb-1 block text-xs font-medium text-text-primary">
+              Nom
+            </label>
+            <input id="name" type="text" {...register("name")} className={inputClasses} />
+            {errors.name ? <p className={errorTextClasses}>{errors.name.message}</p> : null}
+          </div>
+
+          <div>
+            <label
+              htmlFor="moduleNumber"
+              className="mb-1 block text-xs font-medium text-text-primary"
+            >
+              Numéro du module <span className="font-normal text-text-muted">(optionnel)</span>
+            </label>
+            <input
+              id="moduleNumber"
+              type="text"
+              placeholder="Ex. : 17 ou M01"
+              {...register("moduleNumber")}
+              className={`${inputClasses} font-mono`}
+            />
+            <p className="mt-1 text-xs text-text-muted">
+              Renseignez le numéro officiel (ex. 17) pour cibler uniquement ce module lors de
+              l'extraction ; laissez vide pour extraire tout le programme.
+            </p>
+            {errors.moduleNumber ? (
+              <p className={errorTextClasses}>{errors.moduleNumber.message}</p>
+            ) : null}
+          </div>
         </div>
 
         <div>

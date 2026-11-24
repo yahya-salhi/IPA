@@ -1,7 +1,8 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Subject, SubjectCreateInput, SubjectUpdateInput } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
-import { subjects } from "../db/schema.js";
+import { curriculumIssues, curriculumVersions, subjects } from "../db/schema.js";
+import { cleanRawModuleNumber } from "../domain/module-identity.js";
 import { conflictError, forbiddenError, validationError } from "../http/errors.js";
 import type { SessionClaims } from "../http/session.js";
 import { logAuditEvent } from "./audit-service.js";
@@ -9,12 +10,20 @@ import { assertSubjectAccess } from "./subject-access.js";
 
 type SubjectRow = typeof subjects.$inferSelect;
 
+function normalizeSubjectModuleNumber(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return cleanRawModuleNumber(trimmed) ?? trimmed;
+}
+
 /** Maps a DB row to the wire contract; timestamps serialise as ISO strings. */
 function toDto(row: SubjectRow): Subject {
   return {
     id: row.id,
     code: row.code,
     name: row.name,
+    moduleNumber: row.moduleNumber,
     description: row.description,
     targetAudience: row.targetAudience,
     plannedHours: row.plannedHours,
@@ -70,6 +79,7 @@ export async function createSubject(
       .values({
         code: input.code.toUpperCase(),
         name: input.name,
+        moduleNumber: normalizeSubjectModuleNumber(input.moduleNumber),
         description: input.description ?? null,
         targetAudience: input.targetAudience,
         plannedHours: input.plannedHours,
@@ -111,6 +121,9 @@ export async function updateSubject(
   if (input.name !== undefined) {
     patch.name = input.name;
   }
+  if (input.moduleNumber !== undefined) {
+    patch.moduleNumber = normalizeSubjectModuleNumber(input.moduleNumber);
+  }
   if (input.description !== undefined) {
     patch.description = input.description;
   }
@@ -130,15 +143,65 @@ export async function updateSubject(
   }
 
   try {
-    const rows = await db
-      .update(subjects)
-      .set({ ...patch, updatedAt: new Date() })
-      .where(and(eq(subjects.id, subjectId), eq(subjects.createdBy, actor.sub)))
-      .returning();
-    const row = rows[0];
-    if (!row) {
-      throw forbiddenError();
-    }
+    const row = await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select({ moduleNumber: subjects.moduleNumber })
+        .from(subjects)
+        .where(and(eq(subjects.id, subjectId), eq(subjects.createdBy, actor.sub)))
+        .for("update");
+      const existing = existingRows[0];
+      if (!existing) {
+        throw forbiddenError();
+      }
+
+      const rows = await tx
+        .update(subjects)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(and(eq(subjects.id, subjectId), eq(subjects.createdBy, actor.sub)))
+        .returning();
+      const updated = rows[0];
+      if (!updated) {
+        throw forbiddenError();
+      }
+
+      // Changing the target module scope invalidates existing draft extractions.
+      if (input.moduleNumber !== undefined && existing.moduleNumber !== updated.moduleNumber) {
+        const drafts = await tx
+          .select({ id: curriculumVersions.id })
+          .from(curriculumVersions)
+          .where(
+            and(
+              eq(curriculumVersions.subjectId, subjectId),
+              eq(curriculumVersions.status, "draft"),
+            ),
+          )
+          .for("update");
+        if (drafts.length > 0) {
+          const draftIds = drafts.map((d) => d.id);
+          await tx
+            .update(curriculumVersions)
+            .set({
+              staleRevision: true,
+              revisionId: sql`gen_random_uuid()`,
+              validatedRevisionId: null,
+              updatedAt: sql`now()`,
+            })
+            .where(
+              and(inArray(curriculumVersions.id, draftIds), eq(curriculumVersions.status, "draft")),
+            );
+          await tx
+            .update(curriculumIssues)
+            .set({ supersededAt: sql`now()`, updatedAt: sql`now()` })
+            .where(
+              and(
+                inArray(curriculumIssues.curriculumVersionId, draftIds),
+                isNull(curriculumIssues.supersededAt),
+              ),
+            );
+        }
+      }
+      return updated;
+    });
     await logAuditEvent(db, {
       actorId: actor.sub,
       action: "subject_updated",

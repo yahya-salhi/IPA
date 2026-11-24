@@ -144,6 +144,9 @@ export function SubjectListPage() {
                   Code
                 </th>
                 <th scope="col" className="px-4 py-3 text-xs font-medium text-text-secondary">
+                  Module
+                </th>
+                <th scope="col" className="px-4 py-3 text-xs font-medium text-text-secondary">
                   Nom
                 </th>
                 <th scope="col" className="px-4 py-3 text-xs font-medium text-text-secondary">
@@ -167,6 +170,15 @@ export function SubjectListPage() {
               {subjects.map((subject) => (
                 <tr key={subject.id} className="border-b border-border-light last:border-b-0">
                   <td className="px-4 py-3 font-mono text-xs text-text-primary">{subject.code}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-text-secondary">
+                    {subject.moduleNumber ? (
+                      <span className="inline-flex items-center rounded-sm border border-primary-cobalt-border bg-primary-cobalt-light px-2 py-0.5 text-primary-cobalt">
+                        N° {subject.moduleNumber}
+                      </span>
+                    ) : (
+                      <span className="text-text-muted">Programme</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-text-primary">{subject.name}</td>
                   <td className="px-4 py-3 text-text-secondary">{subject.targetAudience}</td>
                   <td className="px-4 py-3 text-text-secondary">{subject.plannedHours} h</td>

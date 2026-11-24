@@ -7,6 +7,7 @@ import type {
 } from "@ipa/contracts";
 import {
   canApproveVersion,
+  deriveModuleReconciliationStatus,
   isBlockingIssueOpen,
   partitionCurriculumIssues,
   summarizeHoursState,
@@ -157,5 +158,46 @@ describe("curriculum-view-model", () => {
     expect(canApproveVersion(draftMeta(), [resolvedConflict, warningOnly])).toBe(true);
     expect(canApproveVersion(draftMeta({ staleRevision: true }), [warningOnly])).toBe(false);
     expect(canApproveVersion(draftMeta({ status: "approved" }), [])).toBe(false);
+  });
+
+  it("calcule les statuts de réconciliation multi-documents et ne compte jamais une durée absente comme 0", () => {
+    const proposal: CurriculumProposal = {
+      ...baseProposal(),
+      modules: [
+        {
+          moduleNumber: { value: "01", references: [ref("page 11")] },
+          normalizedModuleNumber: "1",
+          code: { value: "01", references: [ref("page 11")] },
+          title: { value: "Métier et formation", references: [ref("page 11")] },
+          plannedHours: { value: 30, references: [ref("page 11")] },
+          objectives: [],
+          competencyCodes: [],
+          evaluationCriteriaCodes: [],
+          sourceCoverage: ["pdm", "guide_pedagogique", "guide_evaluation"],
+          occurrenceIds: [],
+          reconciliationStatus: "confirmed",
+        },
+        {
+          moduleNumber: { value: "15", references: [ref("page 31")] },
+          normalizedModuleNumber: "15",
+          code: { value: "15", references: [ref("page 31")] },
+          title: { value: "Mini projet", references: [ref("page 31")] },
+          plannedHours: undefined,
+          objectives: [],
+          competencyCodes: [],
+          evaluationCriteriaCodes: [],
+          sourceCoverage: ["pdm", "guide_pedagogique"],
+          occurrenceIds: [],
+          reconciliationStatus: "conflict",
+        },
+      ],
+      moduleOccurrences: [],
+      unassignedOccurrences: [],
+    };
+    const summary = summarizeHoursState(proposal, [], 300);
+    expect(summary.moduleHoursSum).toBe(30);
+    expect(summary.modulesWithMissingHoursCount).toBe(1);
+    expect(deriveModuleReconciliationStatus(proposal.modules[0]!, 0, [])).toBe("confirmed");
+    expect(deriveModuleReconciliationStatus(proposal.modules[1]!, 1, [])).toBe("conflict");
   });
 });

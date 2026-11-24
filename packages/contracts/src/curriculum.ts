@@ -49,16 +49,67 @@ export type ReferencedHours = z.infer<typeof referencedHoursSchema>;
 export type ReferencedMinutes = z.infer<typeof referencedMinutesSchema>;
 export type ReferencedPositiveHours = z.infer<typeof referencedPositiveHoursSchema>;
 
+export const MODULE_RECONCILIATION_STATUSES = [
+  "confirmed",
+  "missing_source",
+  "conflict",
+  "unidentified_number",
+  "potential_duplicate",
+] as const;
+export const moduleReconciliationStatusSchema = z.enum(MODULE_RECONCILIATION_STATUSES);
+export type ModuleReconciliationStatus = z.infer<typeof moduleReconciliationStatusSchema>;
+
+export const MODULE_OCCURRENCE_KINDS = [
+  "pdm_definition",
+  "gp_presentation",
+  "gp_planning",
+  "ge_analysis",
+  "ge_practical_spec",
+  "ge_knowledge_spec",
+  "generic",
+] as const;
+export const moduleOccurrenceKindSchema = z.enum(MODULE_OCCURRENCE_KINDS);
+export type ModuleOccurrenceKind = z.infer<typeof moduleOccurrenceKindSchema>;
+
+export const moduleOccurrenceSchema = z.object({
+  id: z.string().min(1),
+  sourceCategory: sourceCategorySchema,
+  kind: moduleOccurrenceKindSchema.default("generic"),
+  rawModuleNumber: z.string().min(1).optional(),
+  normalizedModuleNumber: z.string().min(1).optional(),
+  rawTitle: z.string().min(1).optional(),
+  competencyStatement: z.string().min(1).optional(),
+  plannedHours: z.number().nonnegative().optional(),
+  evaluationHours: z.number().nonnegative().optional(),
+  reference: provenanceReferenceSchema,
+  endLocation: z.string().min(1).optional(),
+  assignedModuleNumber: z.string().min(1).optional(),
+  ambiguityReason: z.string().min(1).optional(),
+});
+export type ModuleOccurrence = z.infer<typeof moduleOccurrenceSchema>;
+
 export const moduleProposalSchema = z.object({
+  moduleNumber: referencedTextSchema.optional(),
+  normalizedModuleNumber: z.string().min(1).optional(),
   code: referencedTextSchema,
   title: referencedTextSchema,
-  plannedHours: referencedHoursSchema,
+  competencyStatement: referencedTextSchema.optional(),
+  plannedHours: referencedHoursSchema.optional(),
+  evaluationDurationHours: referencedHoursSchema.optional(),
+  objectives: z.array(referencedTextSchema).default([]),
+  competencyCodes: z.array(referencedTextSchema).default([]),
+  evaluationCriteriaCodes: z.array(referencedTextSchema).default([]),
+  sourceCoverage: z.array(sourceCategorySchema).default([]),
+  occurrenceIds: z.array(z.string().min(1)).default([]),
+  reconciliationStatus: moduleReconciliationStatusSchema.optional(),
 });
+export type ModuleProposal = z.infer<typeof moduleProposalSchema>;
+
 export const sequenceProposalSchema = z.object({
   code: referencedTextSchema,
   moduleCode: referencedTextSchema,
   title: referencedTextSchema,
-  plannedHours: referencedHoursSchema,
+  plannedHours: referencedHoursSchema.optional(),
   objectives: z.array(referencedTextSchema),
   competencyCodes: z.array(referencedTextSchema),
   seances: z.array(
@@ -68,14 +119,18 @@ export const sequenceProposalSchema = z.object({
     }),
   ),
 });
+export type SequenceProposal = z.infer<typeof sequenceProposalSchema>;
+
 export const competencyProposalSchema = z.object({
   code: referencedTextSchema,
   description: referencedTextSchema,
   origin: z.enum(["official", "instructor_defined"]),
+  moduleNumber: z.string().min(1).optional(),
 });
 export const evaluationCriterionProposalSchema = z.object({
   code: referencedTextSchema,
   description: referencedTextSchema,
+  moduleNumber: z.string().min(1).optional(),
 });
 
 export const extractedConflictSchema = z.object({
@@ -92,12 +147,15 @@ export const extractedConflictSchema = z.object({
 
 export const curriculumProposalSchema = z.object({
   subjectId: z.uuid(),
+  targetModuleNumber: z.string().min(1).optional(),
   modules: z.array(moduleProposalSchema),
   sequences: z.array(sequenceProposalSchema),
   competencies: z.array(competencyProposalSchema),
   evaluationCriteria: z.array(evaluationCriterionProposalSchema),
   conflicts: z.array(extractedConflictSchema),
   unmappedLocations: z.array(z.string()).default([]),
+  moduleOccurrences: z.array(moduleOccurrenceSchema).default([]),
+  unassignedOccurrences: z.array(moduleOccurrenceSchema).default([]),
   approvedTotalsHours: referencedPositiveHoursSchema.optional(),
 });
 export type CurriculumProposal = z.infer<typeof curriculumProposalSchema>;
@@ -164,11 +222,20 @@ export const sourceDocumentListResponseSchema = z.object({
   documents: z.array(sourceDocumentSchema),
 });
 
+export const appliedCorrectionSchema = z.object({
+  fieldPath: z.string().min(1),
+  value: z.union([z.string(), z.number()]),
+  decidedBy: z.uuid(),
+  decidedAt: z.iso.datetime(),
+});
+export type AppliedCorrection = z.infer<typeof appliedCorrectionSchema>;
+
 export const extractionResponseSchema = z.object({
   versionId: z.uuid(),
   proposal: curriculumProposalSchema,
   issues: z.array(curriculumIssueSchema),
   version: curriculumVersionMetadataSchema.optional(),
+  appliedCorrections: z.array(appliedCorrectionSchema).optional(),
 });
 export type ExtractionResponse = z.infer<typeof extractionResponseSchema>;
 
@@ -213,6 +280,16 @@ export const CURRICULUM_ISSUE_MESSAGES = {
     "Ce code est défini par le formateur : il n'est pas une exigence officielle.",
   unmapped_content: "Ce contenu source n'a pas pu être rattaché à la structure du programme.",
   missing_source_category: "Une catégorie de document officiel obligatoire est absente du dossier.",
+  missing_module_source:
+    "Ce module n'a pas été retrouvé dans l'ensemble des documents officiels téléversés.",
+  unidentified_module_number:
+    "Un contenu de module a été extrait sans numéro de module officiel identifiable : attribuez un numéro documenté sans modifier la source.",
+  duplicate_module_occurrence:
+    "Plusieurs sections potentiellement distinctes portent le même numéro de module dans un même document : vérifiez l'ambiguïté avant approbation.",
+  module_title_collision:
+    "Un même intitulé de module apparaît sous des numéros de module différents : vérifiez l'identité des modules avant approbation.",
+  target_module_not_found:
+    "Le numéro de module configuré sur la matière n'a été trouvé dans aucun document officiel déposé.",
   empty_page: "Cette page est vide : fournir un document texte.",
   empty_or_scanned_page: "Cette page est vide ou scannée : fournir un document texte.",
   malformed_page: "Cette page est illisible et doit être vérifiée.",

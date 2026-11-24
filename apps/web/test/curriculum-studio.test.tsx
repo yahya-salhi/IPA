@@ -24,11 +24,12 @@ const ISSUE_CONFLICT_ID = "99999999-9999-4999-8999-999999999999";
 const PDM_REF = { documentId: PDM_DOC_ID, documentVersionId: PDM_VER_ID, location: "page 1" };
 const GP_REF = { documentId: GP_DOC_ID, documentVersionId: GP_VER_ID, location: "page 4" };
 
-function makeSubject(plannedHours = 300): Subject {
+function makeSubject(plannedHours = 300, moduleNumber: string | null = null): Subject {
   return {
     id: SUBJECT_ID,
     code: "MAINT-INFO",
     name: "Maintenance informatique",
+    moduleNumber,
     description: "Programme pilote",
     targetAudience: "Apprenants débutants",
     plannedHours,
@@ -653,5 +654,234 @@ describe("CurriculumStudioPage", () => {
     expect(historySelect.options).toHaveLength(2);
     expect(historySelect.options[0]?.textContent).toContain("v2 · Approuvée");
     expect(historySelect.options[1]?.textContent).toContain("v1 · Remplacée");
+  });
+
+  it("affiche la couverture PDM/GP/GE, les statuts de réconciliation, la provenance par champ, les occurrences et le Cas E non rattaché", async () => {
+    const GE_DOC_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+    const GE_VER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+    const GE_REF = { documentId: GE_DOC_ID, documentVersionId: GE_VER_ID, location: "page 13" };
+    const UNASSIGNED_REF = {
+      documentId: PDM_DOC_ID,
+      documentVersionId: PDM_VER_ID,
+      location: "page 32",
+    };
+
+    let extraction = makeExtractionResponse(VERSION_1_ID, {
+      proposal: {
+        subjectId: SUBJECT_ID,
+        modules: [
+          {
+            moduleNumber: { value: "01", references: [PDM_REF, GP_REF, GE_REF] },
+            normalizedModuleNumber: "1",
+            code: { value: "01", references: [PDM_REF, GP_REF, GE_REF] },
+            title: { value: "ANALYSER LA FONCTION DE TRAVAIL", references: [PDM_REF] },
+            competencyStatement: {
+              value: "Analyser la fonction de travail.",
+              references: [PDM_REF, GP_REF],
+            },
+            plannedHours: { value: 30, references: [PDM_REF, GP_REF] },
+            evaluationDurationHours: { value: 2, references: [GE_REF] },
+            objectives: [
+              { value: "1. Caractériser la fonction de travail.", references: [PDM_REF] },
+            ],
+            competencyCodes: [],
+            evaluationCriteriaCodes: [{ value: "M01-1.1", references: [GE_REF] }],
+            sourceCoverage: ["pdm", "guide_pedagogique", "guide_evaluation"],
+            occurrenceIds: ["occ-pdm-1", "occ-gp-1", "occ-ge-1"],
+            reconciliationStatus: "confirmed",
+          },
+          {
+            moduleNumber: { value: "15", references: [PDM_REF, GP_REF] },
+            normalizedModuleNumber: "15",
+            code: { value: "15", references: [PDM_REF, GP_REF] },
+            title: { value: "Mini projet", references: [GP_REF] },
+            plannedHours: undefined,
+            objectives: [],
+            competencyCodes: [],
+            evaluationCriteriaCodes: [],
+            sourceCoverage: ["pdm", "guide_pedagogique"],
+            occurrenceIds: [],
+            reconciliationStatus: "conflict",
+          },
+        ],
+        sequences: [],
+        competencies: [],
+        evaluationCriteria: [
+          {
+            code: { value: "M01-1.1", references: [GE_REF] },
+            description: { value: "Caractérisation juste de la fonction.", references: [GE_REF] },
+            moduleNumber: "01",
+          },
+        ],
+        conflicts: [
+          {
+            fieldPath: "modules[1].plannedHours",
+            values: [
+              { value: "75", reference: PDM_REF },
+              { value: "90", reference: GP_REF },
+            ],
+          },
+        ],
+        unmappedLocations: [],
+        moduleOccurrences: [
+          {
+            id: "occ-pdm-1",
+            sourceCategory: "pdm",
+            kind: "pdm_definition",
+            rawModuleNumber: "01",
+            normalizedModuleNumber: "1",
+            rawTitle: "ANALYSER LA FONCTION DE TRAVAIL",
+            plannedHours: 30,
+            reference: PDM_REF,
+          },
+          {
+            id: "occ-gp-1",
+            sourceCategory: "guide_pedagogique",
+            kind: "gp_presentation",
+            rawModuleNumber: "01",
+            normalizedModuleNumber: "1",
+            rawTitle: "Métier et formation",
+            plannedHours: 30,
+            reference: GP_REF,
+          },
+          {
+            id: "occ-ge-1",
+            sourceCategory: "guide_evaluation",
+            kind: "ge_analysis",
+            rawModuleNumber: "01",
+            normalizedModuleNumber: "1",
+            rawTitle: "Métier et formation",
+            evaluationHours: 2,
+            reference: GE_REF,
+          },
+        ],
+        unassignedOccurrences: [
+          {
+            id: "occ-unassigned-1",
+            sourceCategory: "pdm",
+            kind: "pdm_definition",
+            rawTitle: "Maintenance imprimantes laser",
+            plannedHours: 20,
+            reference: UNASSIGNED_REF,
+            ambiguityReason: "Numéro de module absent ou illisible dans l'en-tête officiel.",
+          },
+        ],
+      },
+      issues: [
+        {
+          id: ISSUE_CONFLICT_ID,
+          code: "unresolved_conflict",
+          severity: "blocking",
+          fieldPath: "modules[1].plannedHours",
+          message: "Des sources contradictoires donnent des valeurs différentes pour ce champ.",
+          references: [],
+          competingReferences: [PDM_REF, GP_REF],
+        },
+        {
+          id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          code: "unidentified_module_number",
+          severity: "blocking",
+          fieldPath: "unassignedOccurrences[0]",
+          message:
+            "Un contenu de module a été extrait sans numéro de module officiel identifiable : attribuez un numéro documenté sans modifier la source.",
+          references: [UNASSIGNED_REF],
+          competingReferences: [],
+        },
+      ],
+      appliedCorrections: [
+        {
+          fieldPath: "modules[0].title",
+          value: "ANALYSER LA FONCTION DE TRAVAIL",
+          decidedBy: USER_ID,
+          decidedAt: "2026-11-23T11:00:00.000Z",
+        },
+      ],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.startsWith("/api/subjects")) {
+        return jsonResponse({ subjects: [makeSubject(300)] });
+      }
+      if (url.endsWith(`/subjects/${SUBJECT_ID}/sources`)) {
+        return jsonResponse({
+          documents: [
+            makeSource(PDM_DOC_ID, PDM_VER_ID, "pdm", "0702304 PE.pdf"),
+            makeSource(GP_DOC_ID, GP_VER_ID, "guide_pedagogique", "0702304 GP.pdf"),
+            makeSource(GE_DOC_ID, GE_VER_ID, "guide_evaluation", "GE-MSI-VF Aout 03.pdf"),
+          ],
+        });
+      }
+      if (url.endsWith(`/subjects/${SUBJECT_ID}/versions`)) {
+        return jsonResponse({ versions: [makeVersionSummary(VERSION_1_ID)] });
+      }
+      if (url.endsWith(`/versions/${VERSION_1_ID}`) && method === "GET") {
+        return jsonResponse(extraction);
+      }
+      if (url.endsWith(`/versions/${VERSION_1_ID}/corrections`) && method === "PATCH") {
+        const body = JSON.parse(String(init?.body)) as { fieldPath: string; value: string };
+        if (body.fieldPath === "unassignedOccurrences[0].assignedModuleNumber") {
+          extraction = {
+            ...extraction,
+            proposal: {
+              ...extraction.proposal,
+              unassignedOccurrences: [
+                {
+                  ...extraction.proposal.unassignedOccurrences[0]!,
+                  assignedModuleNumber: body.value,
+                },
+              ],
+            },
+            issues: extraction.issues.filter((i) => i.code !== "unidentified_module_number"),
+          };
+          return jsonResponse(extraction);
+        }
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderStudio();
+
+    const sidebar = await screen.findByLabelText("Plan du curriculum extrait");
+    expect(within(sidebar).getByText("N° 01")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Correspondance confirmée")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Conflit à résoudre")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Numéros non identifiés (1)")).toBeInTheDocument();
+
+    const detail = screen.getByLabelText("Détail du module sélectionné");
+    expect(within(detail).getByText("Corrigé par le Formateur")).toBeInTheDocument();
+    expect(within(detail).getByText("1. Caractériser la fonction de travail.")).toBeInTheDocument();
+    expect(within(detail).getByText("2 h")).toBeInTheDocument();
+    expect(
+      within(detail).getAllByText("[GE-MSI-VF Aout 03.pdf · page 13]").length,
+    ).toBeGreaterThanOrEqual(2);
+
+    // Déplier les occurrences par source du module 01
+    await user.click(
+      within(detail).getByRole("button", { name: /Inspecter les occurrences par source \(3\)/i }),
+    );
+    expect(within(detail).getByText("Définition officielle (PDM)")).toBeInTheDocument();
+    expect(within(detail).getByText("Fiche de présentation (GP)")).toBeInTheDocument();
+    expect(within(detail).getByText("Analyse du programme (GE)")).toBeInTheDocument();
+
+    // Ouvrir l'occurrence non rattachée (Cas E) et lui attribuer un numéro documenté
+    await user.click(
+      within(sidebar).getByRole("button", { name: /Maintenance imprimantes laser/i }),
+    );
+    const unassignedCard = await screen.findByLabelText(
+      "Élément extrait sans numéro de module identifié",
+    );
+    expect(within(unassignedCard).getByText("Absent / illisible")).toBeInTheDocument();
+    await user.type(within(unassignedCard).getByLabelText(/Attribuer un numéro de module/i), "22");
+    await user.click(
+      within(unassignedCard).getByRole("button", { name: /Enregistrer l'attribution/i }),
+    );
+    await waitFor(() => {
+      expect(
+        within(unassignedCard).getByText(/Numéro attribué par le Formateur/i),
+      ).toBeInTheDocument();
+    });
   });
 });

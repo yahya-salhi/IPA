@@ -173,8 +173,14 @@ export function ExtractionStep({
                   : "Aucun total officiel détecté dans les sources"}
             </strong>{" "}
             · Somme des modules :{" "}
-            <strong className="text-text-primary">{hours.moduleHoursSum} h</strong> · Durée prévue
-            Formateur : <strong className="text-text-primary">{hours.subjectPlannedHours} h</strong>
+            <strong className="text-text-primary">
+              {hours.moduleHoursSum} h
+              {hours.modulesWithMissingHoursCount > 0
+                ? ` (${hours.modulesWithMissingHoursCount} module(s) sans durée validée)`
+                : ""}
+            </strong>{" "}
+            · Durée prévue Formateur :{" "}
+            <strong className="text-text-primary">{hours.subjectPlannedHours} h</strong>
           </p>
         </div>
       ) : (

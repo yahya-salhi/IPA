@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   curriculumProposalSchema,
+  type AppliedCorrection,
   type CurriculumIssue,
   type CurriculumProposal,
   type ExtractedConflictValue,
@@ -30,6 +31,7 @@ import {
   RESOLVABLE_ISSUE_CODES,
   validateCurriculumProposal,
 } from "../domain/curriculum-validation.js";
+import { cleanRawModuleNumber, normalizeModuleNumber } from "../domain/module-identity.js";
 import { AppError, conflictError, forbiddenError, validationError } from "../http/errors.js";
 import {
   assertIssueAccess,
@@ -105,7 +107,8 @@ export interface ExtractedDocumentVersionUpdate {
 export type StoredCurriculumIssue = CurriculumIssue & { id: string };
 
 const ALLOWED_CORRECTION_PATTERNS: readonly RegExp[] = [
-  /^modules\[\d+\]\.(code|title|plannedHours)$/,
+  /^modules\[\d+\]\.(moduleNumber|code|title|plannedHours)$/,
+  /^unassignedOccurrences\[\d+\]\.assignedModuleNumber$/,
   /^sequences\[\d+\]\.(code|moduleCode|title|plannedHours)$/,
   /^sequences\[\d+\]\.objectives\[\d+\]$/,
   /^sequences\[\d+\]\.competencyCodes\[\d+\]$/,
@@ -350,28 +353,73 @@ async function persistNormalizedProposal(
 
   const links: Array<{ fieldPath: string; reference: ProvenanceReference }> = [];
   const moduleIds = new Map<string, string>();
+  const moduleIdsByNormalized = new Map<string, string>();
   for (const [index, module] of proposal.modules.entries()) {
+    const rawNumber = module.moduleNumber?.value ?? module.code.value;
+    const normalizedNumber =
+      module.normalizedModuleNumber ?? normalizeModuleNumber(rawNumber) ?? null;
     const row = requireFirst(
       await tx
         .insert(modules)
         .values({
           curriculumVersionId: versionId,
+          moduleNumber: rawNumber,
+          normalizedModuleNumber: normalizedNumber,
           code: module.code.value,
           title: module.title.value,
-          plannedHours: module.plannedHours.value,
+          plannedHours: module.plannedHours?.value ?? null,
           sortOrder: index,
         })
         .returning({ id: modules.id }),
       "module",
     );
     moduleIds.set(module.code.value, row.id);
+    if (module.moduleNumber) {
+      moduleIds.set(module.moduleNumber.value, row.id);
+      collectReferences(links, `modules[${index}].moduleNumber`, module.moduleNumber.references);
+    }
+    if (normalizedNumber) {
+      moduleIdsByNormalized.set(normalizedNumber, row.id);
+    }
     collectReferences(links, `modules[${index}].code`, module.code.references);
     collectReferences(links, `modules[${index}].title`, module.title.references);
-    collectReferences(links, `modules[${index}].plannedHours`, module.plannedHours.references);
+    if (module.competencyStatement) {
+      collectReferences(
+        links,
+        `modules[${index}].competencyStatement`,
+        module.competencyStatement.references,
+      );
+    }
+    if (module.plannedHours) {
+      collectReferences(links, `modules[${index}].plannedHours`, module.plannedHours.references);
+    }
+    if (module.evaluationDurationHours) {
+      collectReferences(
+        links,
+        `modules[${index}].evaluationDurationHours`,
+        module.evaluationDurationHours.references,
+      );
+    }
+    for (const [objIndex, obj] of (module.objectives ?? []).entries()) {
+      collectReferences(links, `modules[${index}].objectives[${objIndex}]`, obj.references);
+    }
+    for (const [codeIndex, code] of (module.competencyCodes ?? []).entries()) {
+      collectReferences(links, `modules[${index}].competencyCodes[${codeIndex}]`, code.references);
+    }
+    for (const [critIndex, crit] of (module.evaluationCriteriaCodes ?? []).entries()) {
+      collectReferences(
+        links,
+        `modules[${index}].evaluationCriteriaCodes[${critIndex}]`,
+        crit.references,
+      );
+    }
   }
 
   for (const [index, sequence] of proposal.sequences.entries()) {
-    const moduleId = moduleIds.get(sequence.moduleCode.value);
+    const seqNorm = normalizeModuleNumber(sequence.moduleCode.value);
+    const moduleId =
+      moduleIds.get(sequence.moduleCode.value) ??
+      (seqNorm ? moduleIdsByNormalized.get(seqNorm) : undefined);
     if (!moduleId) continue;
     const row = requireFirst(
       await tx
@@ -380,7 +428,7 @@ async function persistNormalizedProposal(
           moduleId,
           code: sequence.code.value,
           title: sequence.title.value,
-          plannedHours: sequence.plannedHours.value,
+          plannedHours: sequence.plannedHours?.value ?? null,
           sortOrder: index,
         })
         .returning({ id: sequences.id }),
@@ -389,7 +437,13 @@ async function persistNormalizedProposal(
     collectReferences(links, `sequences[${index}].code`, sequence.code.references);
     collectReferences(links, `sequences[${index}].moduleCode`, sequence.moduleCode.references);
     collectReferences(links, `sequences[${index}].title`, sequence.title.references);
-    collectReferences(links, `sequences[${index}].plannedHours`, sequence.plannedHours.references);
+    if (sequence.plannedHours) {
+      collectReferences(
+        links,
+        `sequences[${index}].plannedHours`,
+        sequence.plannedHours.references,
+      );
+    }
     for (const [objectiveIndex, objective] of sequence.objectives.entries()) {
       collectReferences(
         links,
@@ -654,6 +708,29 @@ export async function listCurriculumIssues(
     )
     .orderBy(curriculumIssues.fieldPath);
   return rows.map((row) => ({ id: row.id, ...issueFromRow(row) }));
+}
+
+/** Lists documented Formateur corrections recorded on a curriculum version (oldest first). */
+export async function listCurriculumCorrections(
+  db: Db,
+  versionId: string,
+): Promise<AppliedCorrection[]> {
+  const rows = await db
+    .select({
+      fieldPath: curriculumCorrections.fieldPath,
+      value: curriculumCorrections.value,
+      decidedBy: curriculumCorrections.decidedBy,
+      decidedAt: curriculumCorrections.decidedAt,
+    })
+    .from(curriculumCorrections)
+    .where(eq(curriculumCorrections.curriculumVersionId, versionId))
+    .orderBy(asc(curriculumCorrections.decidedAt), asc(curriculumCorrections.id));
+  return rows.map((row) => ({
+    fieldPath: row.fieldPath,
+    value: row.value,
+    decidedBy: row.decidedBy,
+    decidedAt: row.decidedAt.toISOString(),
+  }));
 }
 
 /** Records a documented decision on a current draft revision issue (spec4 §3.3). */
@@ -1027,13 +1104,66 @@ function setFieldValue(
     };
     return;
   }
+
+  // Case E: Assign a documented module number to an unassigned occurrence without altering raw source evidence.
+  if (
+    /^unassignedOccurrences\[\d+\]\.assignedModuleNumber$/.test(fieldPath) &&
+    last === "assignedModuleNumber"
+  ) {
+    if (typeof value !== "string") {
+      throw validationError([
+        { field: "value", message: "Le numéro de module attribué doit être une chaîne non vide." },
+      ]);
+    }
+    const cleaned = cleanRawModuleNumber(value);
+    const normalized = cleaned ? normalizeModuleNumber(cleaned) : null;
+    if (!cleaned || !normalized) {
+      throw validationError([
+        {
+          field: "value",
+          message: "Le numéro de module attribué est invalide (ex. 01, 15, M01).",
+        },
+      ]);
+    }
+    parent[last] = cleaned;
+    return;
+  }
+
+  // Adopting a conflicting official module plannedHours candidate preserves its official provenance
+  // while blocking invention of official hours without source evidence.
+  if (/^modules\[\d+\]\.plannedHours$/.test(fieldPath) && parent[last] === undefined) {
+    const conflict = target.conflicts.find((item) => item.fieldPath === fieldPath);
+    const numericValue = typeof value === "number" ? value : Number.NaN;
+    const matching =
+      conflict?.values.filter((candidate) => Number(candidate.value) === numericValue) ?? [];
+    if (matching.length === 0) {
+      throw invalidCorrectionPathError(fieldPath);
+    }
+    parent[last] = {
+      value: numericValue,
+      references: matching.map((candidate) => candidate.reference),
+    };
+    return;
+  }
+
   if (!Object.hasOwn(parent, last) || parent[last] === undefined) {
     throw invalidCorrectionPathError(fieldPath);
   }
   const field = parent[last];
   // Extracted fields are { value, references } objects: keep their provenance.
   if (typeof field === "object" && field !== null && "value" in field) {
+    const previousValue = (field as { value: string | number }).value;
     (field as { value: string | number }).value = value;
+    if (/^modules\[\d+\]\.moduleNumber$/.test(fieldPath) && typeof value === "string") {
+      const normalized = normalizeModuleNumber(value);
+      if (normalized) {
+        parent.normalizedModuleNumber = normalized;
+      }
+      const codeField = parent.code as { value: string } | undefined;
+      if (codeField && codeField.value === previousValue) {
+        codeField.value = value;
+      }
+    }
   } else {
     parent[last] = value;
   }

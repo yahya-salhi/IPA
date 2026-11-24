@@ -1294,5 +1294,66 @@ describe("curriculum service", () => {
       });
       expect(approved.status).toBe("approved");
     });
+
+    it("vérifie la migration 0007 (module_number, normalized_module_number, planned_hours nullable) sur un schéma isolé", async () => {
+      const m0007 = await readFile(
+        path.resolve(
+          process.cwd(),
+          "../../database/migrations/0007_curriculum_module_identity.sql",
+        ),
+        "utf8",
+      );
+      const client = postgres(TEST_DATABASE_URL, { max: 1 });
+      const schemaName = `mig0007_${randomUUID().slice(0, 8)}`;
+      try {
+        await client.begin(async (tx) => {
+          await tx.unsafe(`CREATE SCHEMA ${schemaName}`);
+          await tx.unsafe(`SET LOCAL search_path TO ${schemaName}`);
+          await tx.unsafe(`
+            CREATE TABLE curriculum_versions (id uuid PRIMARY KEY);
+            CREATE TABLE modules (
+              id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+              curriculum_version_id uuid NOT NULL REFERENCES curriculum_versions (id),
+              code text NOT NULL,
+              title text NOT NULL,
+              planned_hours double precision NOT NULL CHECK (planned_hours >= 0)
+            );
+            CREATE TABLE sequences (
+              id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+              module_id uuid NOT NULL REFERENCES modules (id),
+              code text NOT NULL,
+              title text NOT NULL,
+              planned_hours double precision NOT NULL CHECK (planned_hours >= 0)
+            );
+          `);
+          const cvId = randomUUID();
+          await tx`INSERT INTO curriculum_versions (id) VALUES (${cvId})`;
+          await tx`INSERT INTO modules (curriculum_version_id, code, title, planned_hours) VALUES (${cvId}, 'M01', 'Existant', 30)`;
+
+          await tx.unsafe(m0007);
+
+          // Une nouvelle ligne peut stocker module_number et planned_hours NULL sans coercion à 0.
+          const inserted = await tx`
+            INSERT INTO modules (curriculum_version_id, module_number, normalized_module_number, code, title, planned_hours)
+            VALUES (${cvId}, '15', '15', '15', 'Mini projet', NULL)
+            RETURNING module_number, normalized_module_number, planned_hours
+          `;
+          expect(inserted[0]).toEqual({
+            module_number: "15",
+            normalized_module_number: "15",
+            planned_hours: null,
+          });
+          const seqInserted = await tx`
+            INSERT INTO sequences (module_id, code, title, planned_hours)
+            SELECT id, 'S1', 'Sans durée', NULL FROM modules WHERE code = '15'
+            RETURNING planned_hours
+          `;
+          expect(seqInserted[0]?.planned_hours).toBeNull();
+          await tx.unsafe(`DROP SCHEMA ${schemaName} CASCADE`);
+        });
+      } finally {
+        await client.end();
+      }
+    });
   });
 });
