@@ -1,51 +1,64 @@
-# Memory — Ticket 03 closed: Gate 1 passed on the deployed compose stack
+# Memory — Ticket 04: Targeted Module Extraction Audit, Semantic Fixes & Live Docker Sync
 
-Last updated: 2026-11-12 (~15:00)
+Last updated: 2026-11-24 12:08
 
 ## What was built
 
-- **Infra round verified + committed `042bfba`** — `docker-compose.yml` (postgres → api → web, healthchecks, `${VAR:?}` env guards), `services/api/Dockerfile` (multi-stage, CMD = migrate → seed → serve as node user), `apps/web/Dockerfile` + `nginx.conf` (SPA + same-origin `/api` proxy, `X-Forwarded-Proto`), `.dockerignore`, `.env.example` (placeholders only), README (deploy/backup/dev/security), `.gitignore` + `storage/`, `infra/scripts/backup-database.ps1` + `restore-database.ps1` (binary `pg_dump -Fc` via `cmd /c` redirection, Windows PowerShell 5.1 compatible). API fixes in the same commit: `migrate.ts` probes repo root 3–4 levels up (tsx vs dist layouts); session cookie `Secure` follows `req.secure` (not `NODE_ENV`).
-- **Design mockups committed `db3a57a`** — 5 new + 1 updated PNG in `context/designs/` (the Round D references).
-- **Demo loop executed end to end (Gate 1 evidence)** — `compose up` healthy in enforced order; seeded sign-in through nginx (`:8080`) → httpOnly cookie **without** Secure on plain HTTP; `/api/auth/me` 200; subject MAIN-INFO created (201, contract shape) and listed; unauthenticated GET/POST → 401 French `UNAUTHENTICATED` envelope + `request_id`; wrong password → identical 401; backup `storage/backups/ipa_20261112_143240.dump` → `compose down -v` → fresh `up` (0 subjects) → restore → subject back with **identical id and timestamps**, re-listed through the API.
-- **Close-out committed `82c3ddc`** — ticket 03 file all 8 criteria checked + status done; first `context/08-ui-registry.md` entries (FormateurLayout, LoginPage, SubjectListPage, SubjectFormPage, StubPage + Shared Vocabulary section with exact token classes); tracker: ticket 03 ✅, **Gate 1 ✅ PASSED (2026-11-12)**, decision register + notes updated.
-- **Mockups anchored `d05e7b4`** — all 6 `context/designs/` PNGs reviewed; registry gains a "Design References" section: mockup→ticket map, spec4 conflicts to never build (role tabs, email login, SSO, hybrid cloud, fictional branding), mockup→token color translation (traffic-light chips → neutral/cobalt-light badges; status colors stay reserved for ticket 15; purple reserved for AI-proposal semantics), and recurring patterns with exact classes (wizard stepper, structure tree, KPI cards, right rail, provenance rows). Ticket 04 file points at it as design source.
-- **Mockup-styled pages `c45da1e`** — dashboard stub replaced by a real-data landing (`DashboardPage.tsx`: void-indigo welcome banner with CSS `color-mix` glows, 4 KPI cards, actions rapides, honest empty state — no simulated figures) and the login gained the mockup's input treatment (leading icons, password reveal, placeholders, footer line, brand-panel glows + watermark). Registry updated (DashboardPage entry + LoginPage polish + icon-variant input); tracker decision entry added. Deployed on the compose stack (bundle `index-dDMD4ul9.js` live at :8080).
-- Earlier the same day (before this session's memory): Round D Formateur shell `c5f24cd` (login split-screen, void-indigo sidebar 8 destinations, subject list/create/edit + archive, French messages in contracts), tracker closure `2fe1b35`.
+- **Multi-document module identification, reconciliation & subject scoping committed (`6c2062e`, `40658f9`)** on branch `feature/ticket-04-import-approve-curriculum`:
+  - Migrations `database/migrations/0007_curriculum_module_identity.sql` (`modules.module_number`, `modules.normalized_module_number`, nullable `planned_hours` on `modules`/`sequences`) and `0008_subject_module_number.sql` (`subjects.module_number`).
+  - Domain modules `services/api/src/domain/module-identity.ts`, `source-occurrence-extractor.ts`, and `curriculum-reconciliation.ts`; updated `curriculum-extraction.ts`, `curriculum-validation.ts`, `curriculum-service.ts`, `subjects-service.ts`, `curriculum-routes.ts`.
+  - Curriculum Studio & Subjects UI upgrades (`ModuleDetailCard.tsx`, `UnassignedOccurrenceCard.tsx`, `CurriculumReviewStep.tsx`, `ProvenanceBadge.tsx`, `SubjectFormPage.tsx`, `SubjectListPage.tsx`, `curriculum-view-model.ts`) plus `context/08-ui-registry.md`, `context/09-progress-tracker.md`, and `context/designs/Tableau de bord Curriculum Studio audité.png`.
+- **Deep Validation Audit fixes committed (`9dda062`)**:
+  - `services/api/src/domain/curriculum-reconciliation.ts`: fixed shared end-boundary page warning drop (`endPage`), same-start-page spillover (`nextPage >= startPage`), pre-scoping `categoriesWithModules` so `missing_module_source` emits in targeted mode, and fail-closed handling on non-normalizable `targetModuleNumber`.
+  - `services/api/src/domain/source-occurrence-extractor.ts`: required `:` on `Objectif` lines (eliminated garbage `"S STANDARDS"` and `"OPÉRATIONNEL DE PREMIER NIVEAU"` objectives), extracted multi-segment evaluation criteria without trailing punctuation (`7.1`, `1.1.1` across PDM/GP/GE), fixed wrapped GP and quoted GE `competencyStatement` parsing, added shared-boundary `endLocation` tracking and table leakage guard (`unmapped_content`), fixed GE `occurrenceCounter` skipping.
+  - `services/api/src/services/curriculum-service.ts`: enforced `proposal.targetModuleNumber` vs locked `subjects.module_number` consistency in `createCurriculumDraft` and `approveCurriculumVersion`.
+  - Regression tests added in `services/api/test/module-reconciliation.unit.test.ts` and `services/api/test/curriculum-extraction.test.ts`.
+- **Final semantic fixes committed (`58bcaa5`)**:
+  - Created `packages/contracts/src/module-number.ts` (exported via `packages/contracts/src/index.ts`) as the single canonical `normalizeModuleNumber` / `cleanRawModuleNumber` shared by `packages/contracts/src/subject.ts` and re-exported by `services/api/src/domain/module-identity.ts`.
+  - Replaced source-only stale-revision copy in `apps/web/src/features/curriculum/ApprovalStep.tsx`, `CurriculumReviewStep.tsx`, and `ExtractionStep.tsx` with accurate neutral wording.
+  - Added normalization/reconciliation tests in `services/api/test/module-reconciliation.unit.test.ts` and stale-banner tests in `apps/web/test/curriculum-studio.test.tsx`.
+- **Docker Compose stack rebuilt and verified live**:
+  - Rebuilt and recreated `api` (`ipa-api-1`, image `sha256:c54fc57c436e...`, container `4e0441e68578...`) and `web` (`ipa-web-1`, image `sha256:0e7078fb01c7...`, container `884f4421b892...`, bundle `index-sZZKv0u-.js`). Directly verified commit `58bcaa5` runtime behavior inside both containers.
 
 ## Decisions made
 
-- **Cookie `Secure` = actual request scheme** (`req.secure` via trust proxy), not `NODE_ENV` — LAN/compose runs plain HTTP; TLS proxy flips it automatically.
-- **Docker deployment model:** api CMD chains idempotent migrate → seed → serve (no init container); startup order by healthchecks; migration runner works from both tsx and compiled layouts.
-- **Backup/restore baseline:** centre's Windows PowerShell 5.1; binary dumps moved through `cmd /c` redirection because PS pipelines corrupt binary streams.
-- **`apps/learner-web` deliberately skipped** (spec §7.4 — no empty packages); learner entry ships with gated ticket 16.
-- **Registry discipline now active:** `context/08-ui-registry.md` has its first entries + Shared Vocabulary — match exact classes before inventing variants.
-- Compose stack left **running** at `http://localhost:8080` for the Formateur's visual pass; `down` keeps pgdata, `down -v` wipes.
+- **Extraction strategy (Strategy A):** Full-document synchronous parse via Python `ai-engine`, full-document occurrence extraction, then post-extraction scoping by normalized module number before reconciliation. Clean on page-separated curricula (all 3 ATFP PDFs have 0 shared-start pages); tables on shared boundary pages are guarded as `unmapped_content` rather than silently attributed without `bbox` coordinates.
+- **Conservative module-number normalization (`packages/contracts/src/module-number.ts`):** Strip leading zeros only on single-segment identifiers (`017` -> `17`, `M01` -> `M1`). Preserve multi-segment identifiers containing `-`, `.`, or `/` verbatim after uppercasing (`1.01` != `1.1`, `A-01` != `A01` != `A-1`, `01-B` != `1-B`), so hierarchical zero-padding is never merged silently; same-title collisions surface `module_title_collision` for Formateur arbitration. Label stripping requires a space or `.` after `mod`/`module`/`compétence` (`MOD01` -> `MOD1`, not `1`).
+- **Neutral stale-revision UI copy:** Because `curriculum_versions` persists only `stale_revision: boolean` (no stale reason column), the frontend uses neutral wording covering both source changes and `subjects.module_number` changes rather than guessing a cause.
+- **Ticket 04 & Gate 2 intentionally kept open:** Neither was auto-closed pending final Formateur review and dependent Phase 2 tickets (05–07).
 
 ## Problems solved
 
-- **Build break in `migrate.ts`:** module-level `migrationsDir` typed `string | undefined` didn't stay narrowed inside the hoisted `applyMigrations` (TS ~6.0.3) → replaced with a `resolveMigrationsDir(): string` helper that throws after probing both layouts.
-- **PS 5.1 `Join-Path` bug in both backup/restore scripts:** `Join-Path $PSScriptRoot ".." ".."` (pwsh 7 syntax) fails on 5.1 — scripts had never been executed; nested `Join-Path` form fixes it.
-- **First `npm test` of the day failed** ("No test files found" + `pg_type_typname_nsp_index` duplicate key): residue of the crashed previous session — two concurrent global setups raced `CREATE TABLE IF NOT EXISTS`. Clean rerun green twice; no code change needed. If it recurs, check orphaned vitest/docker state first.
-- **`git commit --amend` once behaved as a plain commit** (extra commit instead of replace) — detected via parent check, fixed with `reset --soft` + amend; always verify the parent after amending.
-- **Docker Desktop wedged mid-session** (background web-image build stuck at step 1, `docker version` hanging 45–120 s even after a Desktop restart, second build died with `failed to execute bake: read |0: file already closed`): the reliable recovery on this machine is `wsl --shutdown` (kills the docker-desktop VM) → force-stop `Docker Desktop` + `com.docker.backend` + `com.docker.build` → relaunch Docker Desktop → engine ready in ~30 s. Build cache survives (the rebuild then took ~40 s of actual build). Same machine previously showed Docker Desktop down / slow pulls — expect this again.
-- **Local `npm run dev:api` used to crash** ("Invalid environment configuration: DATABASE_URL/SESSION_SECRET undefined") — fixed in `cb2d8fb`: the dev script chains `--env-file-if-exists=../../.env --env-file-if-exists=.env` (services/api/.env's localhost URL wins) and a committed secret-free `docker-compose.override.yml` publishes postgres on `127.0.0.1:55432`. Dev sequence: `docker compose up -d postgres` → `npm run dev:api` → `npm run dev:web` (:5173 proxies /api to :3000). This shell is Windows PowerShell 5.1 — `Set-Content -Encoding utf8NoBOM` fails; use `[System.IO.File]::WriteAllText` with `UTF8Encoding($false)`.
+- **Silent drop of blocking issues on shared boundary pages (`4.7a`) & spillover (`4.7c`)**: Fixed in `computeTargetModulePageRanges` using `nextPage >= startPage` and preserving shared end pages when `explicitEnd >= nextOtherStart`.
+- **Cross-module table leakage on shared pages (`4.7d`)**: `pdfplumber` emits all page `TEXT` before page `TABLE` elements without vertical coordinates; shared-boundary pages now route tables to `unmapped_content` instead of leaking into the next module.
+- **Fail-open full-programme leak on non-normalizable `targetModuleNumber` (e.g. `EL-02-2001`)**: Fixed by failing closed to `target_module_not_found` in `reconcileExtractedSources` and validating against `normalizeModuleNumber` in `@ipa/contracts`.
+- **Real Module 17 semantic noise & dropped criteria**: Removed 2 garbage heading objectives (`"S STANDARDS"`, `"OPÉRATIONNEL DE PREMIER NIVEAU"`), recovered PDM criterion `7.1` plus 18 GP/GE sub-criteria (`M17-1.1.1`..`M17-7.1.1`, 32 total with 292 persisted provenance links across PDM/GP/GE), and fixed truncated GP / table-header-polluted GE competency statements.
+- **API integration tests port collision with Compose Postgres**: `services/api/test/global-setup.ts` binds `ipa-test-pg` on `127.0.0.1:55432`; stop `postgres` (`docker compose stop postgres`) before running `npm test -w @ipa/api`, then `docker compose start postgres`.
+- **Docker Desktop WSL2 parallel-build HTTP 500 wedge**: Building `api` and `web` concurrently wedged `dockerDesktopLinuxEngine`; recovery is `docker desktop restart`, then sequential `docker compose build api`, `docker compose build web`, then `docker compose up -d --build --force-recreate --no-deps api web`. Also note `docker compose up -d --build` without `--force-recreate` can leave containers pinned to older image digests.
 
 ## Current state
 
-- Branch `feature/ticket-03-foundation`, commits: `c5f24cd`, `db3a57a`, `2fe1b35`, `042bfba`, `82c3ddc`; working tree clean after the memory commit; build/lint/format green; API tests 24/24 green.
-- **Ticket 03 done, Gate 1 PASSED** — Docker-deployed sign-in, subject creation, 401 rejections, backup→wipe→restore all demonstrated; stack currently running locally.
-- Ticket 01 still open 4/6 (duration, first 3 séances, Guide d'Évaluation → close at ticket-04 document upload; INPDP with administration). Ticket 02 waits for server access.
-- `.env` exists locally with real values (never print or commit them); `SEED_FORMATEUR_NAME` is still the "Formateur IPA" placeholder pending ticket-01 name sign-off.
+- **Branch:** `feature/ticket-04-import-approve-curriculum`, **HEAD:** `58bcaa5`, working tree clean (except this `memory.md` update).
+- **Automated checks (all verified passing on `58bcaa5`):**
+  - `npm run build` (`@ipa/contracts`, `@ipa/web`, `@ipa/api`): PASS
+  - `npm run lint` (`eslint .`): PASS (0 errors/warnings)
+  - `npm test -w @ipa/api`: **121/121** PASS (11 files, real PostgreSQL 17)
+  - `npm test -w @ipa/web`: **11/11** PASS (2 files)
+  - `services/ai-engine` `pytest`: **9/9** PASS
+- **Real browser acceptance test (headless Chromium on live Compose stack, 3 real ATFP PDFs):** Passed end to end for Module 17 (`150 h`, `6 h` eval, 3/3 coverage, 11 clean objectives, 32 criteria, 6 occurrences, 0 issues, approval + reload) and Module `17 -> 18` scope change (`v2` stale & `409`, `v1` immutable, `v3` extracts Module 18 `120 h`); verified persisted Postgres rows & audit events. (Run against `9dda062`; `58bcaa5` subsequently verified directly inside rebuilt `api` and `web` containers.)
+- **Live Compose stack:** All 4 services (`postgres`, `ai-engine`, `api`, `web`) running and healthy at `http://localhost:8080`.
+- **Ticket 04 & Gate 2:** Still open (`🔄` / `⬜`).
 
 ## Next session starts with
 
-1. Run `/remember restore`, then read the tracker Current Position (`context/09-progress-tracker.md`) + ticket 04 file.
-2. **Ticket 04 — Import & approve curriculum**: read spec4 §12/§13 + ticket 04 acceptance criteria, then build the screens from the registry's "Design References" section (wizard stepper, plan tree, right rail — our tokens, transcribed mockups). Document parsing lives in the Python engine (nothing lands on the Node side); uploads/approvals are Formateur-only. Ticket 01's P-1–P-3 items close when the official documents (PDM, Guide Pédagogique, Guide d'Évaluation) are uploaded.
-3. Before the centre demo: the Formateur's own visual pass at `http://localhost:8080` — the dashboard is now a mockup-styled real-data landing and the login has the mockup's input treatment; `docker compose up -d` if stopped.
+1. Run `/remember restore` and read `context/09-progress-tracker.md` + `.scratch/pedagogical-ai-copilot/issues/04-import-approve-curriculum.md`.
+2. Decide with the Formateur whether to update `context/09-progress-tracker.md` / check off Ticket 04 acceptance criteria after a final visual pass at `http://localhost:8080` (testing `58bcaa5` live UI stale banner & Module 17/18 flows).
+3. Once Ticket 04 is signed off and merged/ready, begin **Ticket 05 — Amendments & version progression** (including transitioning prior approved versions to `superseded` on new approval, and keeping Gate 2 open until Tickets 05, 06, and 07 complete).
 
 ## Open questions
 
-- INPDP declaration + retention beyond 12 months — confirm with centre administration (ticket-01 item, still open).
-- Official documents (PDM, Guide Pédagogique, Guide d'Évaluation) availability — gates P-1/P-2/P-3 and ticket-01 closure.
-- Ticket 02 execution waits for centre server access.
-- Real Formateur name for the seeded account (SEED_FORMATEUR_NAME placeholder) before the pilot.
+- **Cold-start synchronous extraction timeout:** Strategy A parses all 345 pages across the 3 ATFP PDFs synchronously (~25s warm in Docker, but exceeded `AI_ENGINE_TIMEOUT_MS=30000` once on cold container start; nginx default `proxy_read_timeout` is 60s). Confirm whether timeout tuning belongs in `.env` / nginx now or waits for Ticket 06 async jobs.
+- **Vertical `bbox` coordinates in `ai-engine`:** Shared-page tables are safely diverted to `unmapped_content` rather than leaking; decide if non-ATFP PDFs need `y`-ordered block/table coordinates later.
+- **PDM vs GP/GE competency statement wording divergence:** Module 17 PDM omits `"et d'installation"` while GP/GE include it; currently `module.competencyStatement` shows PDM verbatim and occurrences show GP/GE verbatim without raising a conflict.
+- **Multiple `approved` versions coexist today:** Approving `v4` does not mark `v3` as `superseded` yet — confirm Ticket 05 handles version superseding.
+- **Unresolved centre items (Tickets 01–02):** INPDP retention/declaration, real Formateur display name (`SEED_FORMATEUR_NAME`), and centre server access for Ticket 02 model selection.
