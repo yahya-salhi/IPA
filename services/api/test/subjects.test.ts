@@ -4,10 +4,10 @@ import request from "supertest";
 import pino from "pino";
 import type { Express } from "express";
 import { eq } from "drizzle-orm";
-import { errorEnvelopeSchema, subjectSchema } from "@ipa/contracts";
+import { errorEnvelopeSchema, subjectDeleteResponseSchema, subjectSchema } from "@ipa/contracts";
 import { createApp } from "../src/app.js";
 import type { Db } from "../src/db/client.js";
-import { auditEvents, subjects } from "../src/db/schema.js";
+import { auditEvents, sourceDocuments, subjects } from "../src/db/schema.js";
 import type { SessionClaims } from "../src/http/session.js";
 import { apiEnv, createTestDb, createTestUser, login } from "./fixtures.js";
 
@@ -221,6 +221,71 @@ describe("subjects CRUD", () => {
       .send({ status: "archived" });
     expect(response.status).toBe(200);
     expect(subjectSchema.parse(response.body).status).toBe("archived");
+  });
+
+  it("deletes an empty subject with audit logging and blocks deletion once official sources exist", async () => {
+    const emptyRes = await createSubject("SUBJ-DEL-EMPTY");
+    expect(emptyRes.status).toBe(201);
+    const emptySubject = subjectSchema.parse(emptyRes.body);
+    expect(emptySubject.canDelete).toBe(true);
+
+    // Cross-Formateur delete is rejected with uniform 403 without deleting the subject
+    const otherUsername = `other-del-${randomUUID().slice(0, 8)}`;
+    const otherPassword = "password-other-delete";
+    await createTestUser(db, {
+      name: "Autre Formateur Suppression",
+      username: otherUsername,
+      password: otherPassword,
+      role: "formateur",
+    });
+    const otherCookie = await login(app, otherUsername, otherPassword);
+    const deniedDelete = await request(app)
+      .delete(`/api/subjects/${emptySubject.id}`)
+      .set("Cookie", otherCookie);
+    expect(deniedDelete.status).toBe(403);
+    expect(errorEnvelopeSchema.parse(deniedDelete.body).error.code).toBe("RESOURCE_NOT_ACCESSIBLE");
+
+    // Owner deletes empty subject -> 200 + subject_deleted audit event
+    const delRes = await request(app)
+      .delete(`/api/subjects/${emptySubject.id}`)
+      .set("Cookie", cookie);
+    expect(delRes.status).toBe(200);
+    expect(subjectDeleteResponseSchema.parse(delRes.body).deletedId).toBe(emptySubject.id);
+
+    const afterGet = await request(app)
+      .get(`/api/subjects/${emptySubject.id}`)
+      .set("Cookie", cookie);
+    expect(afterGet.status).toBe(403);
+
+    const auditRows = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, emptySubject.id));
+    expect(auditRows.some((e) => e.action === "subject_deleted")).toBe(true);
+
+    // Non-empty subject (with a linked source document) reports canDelete=false and rejects DELETE with 409
+    const nonEmptyRes = await createSubject("SUBJ-DEL-USED");
+    const nonEmptyId = subjectSchema.parse(nonEmptyRes.body).id;
+    await db.insert(sourceDocuments).values({
+      subjectId: nonEmptyId,
+      category: "pdm",
+      title: "PDM officiel",
+      originalFilename: "pdm.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1024,
+      sha256: "a".repeat(64),
+      uploadedBy: formateur.sub,
+    });
+
+    const fetchedUsed = await request(app).get(`/api/subjects/${nonEmptyId}`).set("Cookie", cookie);
+    expect(fetchedUsed.status).toBe(200);
+    expect(subjectSchema.parse(fetchedUsed.body).canDelete).toBe(false);
+
+    const blockedDelete = await request(app)
+      .delete(`/api/subjects/${nonEmptyId}`)
+      .set("Cookie", cookie);
+    expect(blockedDelete.status).toBe(409);
+    expect(errorEnvelopeSchema.parse(blockedDelete.body).error.code).toBe("CONFLICT");
   });
 });
 

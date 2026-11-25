@@ -1,12 +1,18 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Subject, SubjectCreateInput, SubjectUpdateInput } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
-import { curriculumIssues, curriculumVersions, subjects } from "../db/schema.js";
+import {
+  curriculumIssues,
+  curriculumVersions,
+  instructorAmendments,
+  sourceDocuments,
+  subjects,
+} from "../db/schema.js";
 import { cleanRawModuleNumber } from "../domain/module-identity.js";
 import { conflictError, forbiddenError, validationError } from "../http/errors.js";
 import type { SessionClaims } from "../http/session.js";
 import { logAuditEvent } from "./audit-service.js";
-import { assertSubjectAccess } from "./subject-access.js";
+import { assertSubjectAccess, type DbExecutor } from "./subject-access.js";
 
 type SubjectRow = typeof subjects.$inferSelect;
 
@@ -17,8 +23,39 @@ function normalizeSubjectModuleNumber(raw: string | null | undefined): string | 
   return cleanRawModuleNumber(trimmed) ?? trimmed;
 }
 
+/**
+ * Returns the set of subject IDs that have at least one linked official source,
+ * curriculum version, or Formateur amendment. Only completely empty subjects
+ * are eligible for safe hard deletion before Ticket 18's governed deletion policy.
+ */
+async function findNonEmptySubjectIds(
+  dbOrTx: DbExecutor,
+  subjectIds: readonly string[],
+): Promise<Set<string>> {
+  if (subjectIds.length === 0) return new Set();
+  const [sourceRows, versionRows, amendmentRows] = await Promise.all([
+    dbOrTx
+      .selectDistinct({ subjectId: sourceDocuments.subjectId })
+      .from(sourceDocuments)
+      .where(inArray(sourceDocuments.subjectId, [...subjectIds])),
+    dbOrTx
+      .selectDistinct({ subjectId: curriculumVersions.subjectId })
+      .from(curriculumVersions)
+      .where(inArray(curriculumVersions.subjectId, [...subjectIds])),
+    dbOrTx
+      .selectDistinct({ subjectId: instructorAmendments.subjectId })
+      .from(instructorAmendments)
+      .where(inArray(instructorAmendments.subjectId, [...subjectIds])),
+  ]);
+  const nonEmpty = new Set<string>();
+  for (const row of sourceRows) nonEmpty.add(row.subjectId);
+  for (const row of versionRows) nonEmpty.add(row.subjectId);
+  for (const row of amendmentRows) nonEmpty.add(row.subjectId);
+  return nonEmpty;
+}
+
 /** Maps a DB row to the wire contract; timestamps serialise as ISO strings. */
-function toDto(row: SubjectRow): Subject {
+function toDto(row: SubjectRow, canDelete: boolean): Subject {
   return {
     id: row.id,
     code: row.code,
@@ -29,6 +66,7 @@ function toDto(row: SubjectRow): Subject {
     plannedHours: row.plannedHours,
     // the DB CHECK constraint restricts status to the contract vocabulary
     status: row.status as Subject["status"],
+    canDelete,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -51,7 +89,11 @@ export async function listSubjects(
     .orderBy(asc(subjects.name), asc(subjects.id))
     .limit(pagination.limit)
     .offset(pagination.offset);
-  return rows.map(toDto);
+  const nonEmptyIds = await findNonEmptySubjectIds(
+    db,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => toDto(row, !nonEmptyIds.has(row.id)));
 }
 
 export async function getSubject(db: Db, actorId: string, subjectId: string): Promise<Subject> {
@@ -63,7 +105,8 @@ export async function getSubject(db: Db, actorId: string, subjectId: string): Pr
   if (!row) {
     throw forbiddenError();
   }
-  return toDto(row);
+  const nonEmptyIds = await findNonEmptySubjectIds(db, [row.id]);
+  return toDto(row, !nonEmptyIds.has(row.id));
 }
 
 const CONFLICT_MESSAGE = "Ce code de matière existe déjà - choisissez un autre code.";
@@ -97,7 +140,7 @@ export async function createSubject(
       targetId: row.id,
       metadata: { code: row.code },
     });
-    return toDto(row);
+    return toDto(row, true);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflictError(CONFLICT_MESSAGE);
@@ -209,13 +252,59 @@ export async function updateSubject(
       targetId: row.id,
       metadata: { changed: changedFields },
     });
-    return toDto(row);
+    const nonEmptyIds = await findNonEmptySubjectIds(db, [row.id]);
+    return toDto(row, !nonEmptyIds.has(row.id));
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflictError(CONFLICT_MESSAGE);
     }
     throw error;
   }
+}
+
+const DELETE_NON_EMPTY_MESSAGE =
+  "Impossible de supprimer une matière contenant des documents sources, des versions de curriculum ou des amendements. Utilisez « Archiver » pour préserver l'historique officiel.";
+
+/**
+ * Safe hard-delete restricted strictly to empty subjects (0 sources, 0 curriculum
+ * versions, 0 amendments). Subjects with official history remain archive-only
+ * until Ticket 18 implements governed retention/deletion.
+ */
+export async function deleteEmptySubject(
+  db: Db,
+  actor: SessionClaims,
+  subjectId: string,
+): Promise<{ deletedId: string }> {
+  return db.transaction(async (tx) => {
+    const existingRows = await tx
+      .select({ id: subjects.id, code: subjects.code, name: subjects.name })
+      .from(subjects)
+      .where(and(eq(subjects.id, subjectId), eq(subjects.createdBy, actor.sub)))
+      .for("update");
+    const existing = existingRows[0];
+    if (!existing) {
+      throw forbiddenError();
+    }
+
+    const nonEmptyIds = await findNonEmptySubjectIds(tx, [existing.id]);
+    if (nonEmptyIds.has(existing.id)) {
+      throw conflictError(DELETE_NON_EMPTY_MESSAGE);
+    }
+
+    await tx
+      .delete(subjects)
+      .where(and(eq(subjects.id, existing.id), eq(subjects.createdBy, actor.sub)));
+
+    await logAuditEvent(tx, {
+      actorId: actor.sub,
+      action: "subject_deleted",
+      targetType: "subject",
+      targetId: existing.id,
+      metadata: { code: existing.code },
+    });
+
+    return { deletedId: existing.id };
+  });
 }
 
 /** postgres unique-violation check (SQLSTATE 23505) through any driver wrapper. */

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   subjectCreateInputSchema,
+  subjectDeleteResponseSchema,
   subjectListResponseSchema,
   subjectSchema,
   subjectUpdateInputSchema,
@@ -76,6 +77,24 @@ export function makeSubjectRouter(deps: AppDeps): Router {
           input,
         );
         res.status(200).json(subjectSchema.parse(updated));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    "/:subjectId",
+    validate({ params: subjectParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const result = await subjectsService.deleteEmptySubject(
+          deps.db,
+          requireSession(req),
+          subjectId,
+        );
+        res.status(200).json(subjectDeleteResponseSchema.parse(result));
       } catch (error) {
         next(error);
       }

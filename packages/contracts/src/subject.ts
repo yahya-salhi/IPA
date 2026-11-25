@@ -66,6 +66,7 @@ export const subjectSchema = z.object({
   targetAudience: z.string().min(1),
   plannedHours: z.number().int().min(1),
   status: subjectStatusSchema,
+  canDelete: z.boolean().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -74,7 +75,12 @@ export const subjectListResponseSchema = z.object({
   subjects: z.array(subjectSchema),
 });
 
+export const subjectDeleteResponseSchema = z.object({
+  deletedId: z.uuid(),
+});
+
 export type SubjectCreateInput = z.infer<typeof subjectCreateInputSchema>;
 export type SubjectUpdateInput = z.infer<typeof subjectUpdateInputSchema>;
 export type SubjectStatus = z.infer<typeof subjectStatusSchema>;
 export type Subject = z.infer<typeof subjectSchema>;
+export type SubjectDeleteResponse = z.infer<typeof subjectDeleteResponseSchema>;
