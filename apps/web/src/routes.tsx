@@ -2,8 +2,10 @@ import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
 import { ApiError } from "./api/api-client";
 import { fetchSession } from "./features/auth/use-session";
 import { LoginPage } from "./features/auth/LoginPage";
+import { AiRunsPage } from "./features/ai-runs/AiRunsPage";
 import { CurriculumStudioPage } from "./features/curriculum/CurriculumStudioPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
+import { SettingsPage } from "./features/settings/SettingsPage";
 import { SubjectFormPage } from "./features/subjects/SubjectFormPage";
 import { SubjectListPage } from "./features/subjects/SubjectListPage";
 import { FormateurLayout } from "./layout/FormateurLayout";
@@ -87,24 +89,8 @@ export const router = createBrowserRouter([
           />
         ),
       },
-      {
-        path: "ai-runs",
-        element: (
-          <StubPage
-            title="Exécutions IA"
-            description="Historique des exécutions IA : statut, avertissements, échecs et liens de régénération."
-          />
-        ),
-      },
-      {
-        path: "settings",
-        element: (
-          <StubPage
-            title="Paramètres"
-            description="Seuils de soutien, inventaire d'équipement, activation IA et configuration de rétention."
-          />
-        ),
-      },
+      { path: "ai-runs", element: <AiRunsPage /> },
+      { path: "settings", element: <SettingsPage /> },
     ],
   },
   { path: "*", element: <Navigate to="/" replace /> },

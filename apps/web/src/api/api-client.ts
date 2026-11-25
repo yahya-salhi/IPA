@@ -59,6 +59,7 @@ async function toApiError(response: Response): Promise<ApiError> {
 export interface ApiRequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
+  headers?: Record<string, string>;
 }
 
 async function executeFetch(path: string, init: RequestInit): Promise<Response> {
@@ -89,9 +90,13 @@ async function executeFetch(path: string, init: RequestInit): Promise<Response> 
  * keeps types honest end to end. `204` resolves to `undefined`.
  */
 export async function apiFetch(path: string, options: ApiRequestOptions = {}): Promise<unknown> {
+  const headers: Record<string, string> = { ...(options.headers ?? {}) };
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   const response = await executeFetch(path, {
     method: options.method ?? "GET",
-    headers: options.body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   if (response.status === 204) {
