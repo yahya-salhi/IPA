@@ -1,27 +1,24 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 
+from .config import EngineSettings
 from .errors import PageCountExceededError, UnsupportedSourceError
 from .models import ParsedDocument
 from .parsers import parse_document
-
-app = FastAPI(title="IPA AI Engine", version="0.0.0")
-
-
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+from .providers import Provider, build_provider
+from .workflows import WorkflowExecuteRequest, stream_source_grounding_check
 
 
-@app.post("/parse")
 async def parse_endpoint(
     request: Request,
     filename: str = Query(min_length=1),
     max_pages: int | None = Query(default=None, ge=1),
 ) -> ParsedDocument:
-    """Parses raw document bytes. Called only by the Express API, never by the browser."""
+    """Deterministic document parsing — permanently exempt from AI kill switches (D-16)."""
     payload = await request.body()
     safe_name = Path(filename).name
     with TemporaryDirectory() as directory:
@@ -40,3 +37,91 @@ async def parse_endpoint(
             ) from error
         except UnsupportedSourceError as error:
             raise HTTPException(status_code=415, detail=str(error)) from error
+
+
+def create_app(
+    *,
+    settings: EngineSettings | None = None,
+    provider: Provider | None = None,
+) -> FastAPI:
+    try:
+        resolved_settings = settings if settings is not None else EngineSettings()
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid AI engine configuration: {exc}") from exc
+
+    resolved_provider: Provider | None = (
+        provider if provider is not None else build_provider(resolved_settings)
+    )
+
+    api = FastAPI(title="IPA AI Engine", version="0.0.0")
+    api.state.settings = resolved_settings
+    api.state.provider = resolved_provider
+
+    api.post("/parse")(parse_endpoint)
+
+    @api.get("/health")
+    async def health() -> dict[str, Any]:
+        """Reports liveness, engine kill-switch state, and provider health separately (D-17)."""
+        current_settings: EngineSettings = api.state.settings
+        current_provider: Provider | None = api.state.provider
+        if not current_settings.ai_engine_enabled:
+            return {
+                "status": "ok",
+                "ai_engine_enabled": False,
+                "provider_health": {
+                    "status": "disabled",
+                    "provider": None,
+                    "model": None,
+                    "is_mock": False,
+                    "runtime_version": None,
+                    "detail": "Moteur IA désactivé par la configuration serveur.",
+                },
+            }
+
+        assert current_provider is not None
+        p_health = await current_provider.health_check()
+        return {
+            "status": "ok",
+            "ai_engine_enabled": True,
+            "provider_health": {
+                "status": "healthy" if p_health.healthy else "unhealthy",
+                "provider": p_health.provider,
+                "model": p_health.model,
+                "is_mock": p_health.is_mock,
+                "runtime_version": p_health.runtime_version,
+                "detail": p_health.detail,
+            },
+        }
+
+    @api.post("/workflows/execute")
+    async def execute_workflow(body: WorkflowExecuteRequest) -> StreamingResponse:
+        """Executes a bounded workflow and streams typed NDJSON checkpoints/events/result."""
+        current_settings: EngineSettings = api.state.settings
+        current_provider: Provider | None = api.state.provider
+        if not current_settings.ai_engine_enabled or current_provider is None:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "AI_DISABLED",
+                    "message": "Le moteur IA est désactivé par la configuration serveur.",
+                },
+            )
+
+        if not current_provider.is_mock:
+            p_health = await current_provider.health_check()
+            if not p_health.healthy:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "AI_PROVIDER_UNAVAILABLE",
+                        "message": p_health.detail
+                        or "Le fournisseur d'inférence local est indisponible.",
+                    },
+                )
+
+        return StreamingResponse(
+            stream_source_grounding_check(body, current_provider),
+            media_type="application/x-ndjson",
+        )
+
+    return api
