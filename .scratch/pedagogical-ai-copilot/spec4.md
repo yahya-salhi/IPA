@@ -267,9 +267,10 @@ The platform maintains two distinct content layers. Their classification is stru
 - Can be composed with the official layer when generating plans and delivering training, provided the origin of every element remains traceable.
 
 **Usage and version compatibility**
-- Enrichment can enter learning plans or learner delivery only when its pinned official curriculum version is approved **and** the enrichment item itself is `approved`.
+- A draft enrichment item may be created against a `draft` or `approved` official curriculum version of the same subject (never a `superseded` version), and is never silently repinned when the official version changes.
+- An enrichment item cannot transition to `approved` unless its pinned official curriculum version is currently `approved`. Enrichment can enter learning plans or learner delivery only when its pinned (or explicitly compatibility-confirmed) official curriculum version is `approved` **and** the enrichment item itself is `approved` (and not superseded within its amendment group).
 - Enrichment approval never modifies or advances the official curriculum version.
-- Enrichment remains associated with — and pinned to — the official version against which it was created. Compatibility with a later version must be reviewed and explicitly confirmed before reuse (`enrichment_compatibility_confirmed`, recorded on the amendment record); this is a compatibility field, not a fifth lifecycle state. Old releases and submissions stay tied to their original version.
+- Enrichment remains associated with — and pinned to — the official version against which it was created. Compatibility with a later approved official version must be reviewed and explicitly confirmed before reuse (`enrichment_compatibility_confirmed`, recorded in a dedicated append-only compatibility relation); this is a compatibility record, not a fifth lifecycle state. A confirmation may be explicitly revoked once (`enrichment_compatibility_revoked`, requiring a mandatory reason), preserving the historical confirmation and audit trail; a revoked confirmation never becomes active again, and any later reconfirmation creates a new record. Old releases and submissions stay tied to their original version.
 
 **Core invariant:** instructor enrichment must never modify, overwrite or silently alter the approved official curriculum. Approval grants permission for instructional use; it does not grant official curriculum status.
 
@@ -1754,8 +1755,8 @@ This section is intentionally explicit. Earlier documents contain different deci
 | D-09 | Fine-tuning | Not required initially | Explicitly deferred | RAG + prompting + structured outputs first; revisit only with evaluation evidence | Adopt |
 | D-10 | Learner tutor escalation | Not in initial instructor-only scope | Escalate after 3 unproductive hint cycles | Apply only if tutor is activated; never block future access | Gated |
 | D-11 | Two-layer content model | Official + instructor additions | Official baseline + labelled amendments | Adopt immutable Official Curriculum Layer + separately classified Instructor Enrichment Layer; enrichment never alters official content | Adopt |
-| D-12 | Enrichment lifecycle | Not specified | Not specified | `draft → in_review → approved \| rejected`, Formateur-owned, explicit `enrichment_approved` / `enrichment_rejected` events on the amendment record; no new role | Adopt |
-| D-13 | Enrichment version compatibility | Not specified | New version applies to future sessions by default | Pin enrichment to its creation version; explicit compatibility confirmation before reuse in later versions | Adopt |
+| D-12 | Enrichment lifecycle | Not specified | Not specified | `draft → in_review → approved \| rejected` (immutable once `in_review`; revisions create `vN+1` in the same amendment group with explicit `superseded_by_id`), Formateur-owned, explicit `enrichment_approved` / `enrichment_rejected` events; cannot transition to `approved` unless pinned official version is currently `approved`; never silently repinned; no new role | Adopt |
+| D-13 | Enrichment version compatibility | Not specified | New version applies to future sessions by default | Pin enrichment immutably to its creation version (draft or approved, never superseded); explicit compatibility confirmation in dedicated append-only `amendment_version_compatibilities` before reuse in later approved versions; one-way auditable revocation (`enrichment_compatibility_revoked` with mandatory reason) permanently disables that confirmation (reconfirmation creates a new record; at most one active per amendment + version) | Adopt |
 | D-14 | Retrieval of enrichment | Official and instructor sources distinguishable | Official preferred for official claims | Index approved enrichment with mandatory provenance; official claims only from official-origin chunks; indexing does not grant official status | Adopt |
 | D-15 | Approved total hours source of truth | `subjects.planned_hours` vs official programme total unstated | Reconcile with approved totals without defining origin | `approvedTotalsHours` is populated only from explicit official source documents with stored provenance (never copied from `subjects.planned_hours`). Disagreement across official sources creates a documented unresolved conflict; absence leaves `approvedTotalsHours` absent (non-blocking); mismatch with `subjects.planned_hours` emits a separate non-blocking discrepancy warning; mismatch against module-hour sums is deterministic and blocking when present | Adopt |
 
@@ -1771,7 +1772,7 @@ This section is intentionally explicit. Earlier documents contain different deci
 
 Use the recommended v3 treatment in the table. In particular, do not activate learner-facing AI or cloud inference merely because a feature has been described in this specification.
 
-D-11–D-15 extend the content model and curriculum validation rules rather than resolving a prior-spec conflict; D-11–D-14 adopted 2026-11-18 and D-15 adopted 2026-11-23, binding like the other rows.
+D-11–D-15 extend the content model and curriculum validation rules rather than resolving a prior-spec conflict; D-11–D-14 adopted 2026-11-18 (D-12/D-13 clarified 2026-11-24 for Ticket 05 approval gating, append-only compatibility/revocation, and separation of structural vs amendment re-review) and D-15 adopted 2026-11-23, binding like the other rows.
 
 ---
 

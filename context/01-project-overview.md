@@ -409,6 +409,8 @@ To ensure operational security and pedagogical privacy on the local pilot, the p
 | `amendment_added` | A labelled Formateur amendment is recorded |
 | `enrichment_approved` / `enrichment_rejected` | Review decision on an instructor enrichment item (on its amendment record) |
 | `enrichment_compatibility_confirmed` | An enrichment item is explicitly confirmed compatible with a later official version |
+| `enrichment_compatibility_revoked` | A compatibility confirmation is explicitly revoked (one-way, with mandatory reason) |
+| `re_review_flag_resolved` | A persisted curriculum re-review flag is resolved (structural acknowledgement or amendment action) |
 | `artifact_approved` / `artifact_rejected` | Review decisions on generated artefacts |
 | `release_published` | An immutable release is created (with version links) |
 | `unlock_granted` / `unlock_revoked` | Explicit unlocks per séance/cohort/learner |
