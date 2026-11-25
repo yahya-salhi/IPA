@@ -1,8 +1,10 @@
 import {
+  subjectDeleteResponseSchema,
   subjectListResponseSchema,
   subjectSchema,
   type Subject,
   type SubjectCreateInput,
+  type SubjectDeleteResponse,
   type SubjectStatus,
   type SubjectUpdateInput,
 } from "@ipa/contracts";
@@ -33,12 +35,24 @@ export async function updateSubject(
   );
 }
 
-/** Archive/reactivate a subject (spec §12.2: subjects have no DELETE route). */
+/** Archive/reactivate a subject (preserves official curriculum history). */
 export async function setSubjectStatus(subjectId: string, status: SubjectStatus): Promise<Subject> {
   return subjectSchema.parse(
     await apiFetch(`/api/subjects/${encodeURIComponent(subjectId)}`, {
       method: "PATCH",
       body: { status },
+    }),
+  );
+}
+
+/**
+ * Safe hard delete restricted by the server to completely empty subjects
+ * (0 sources, 0 curriculum versions, 0 amendments).
+ */
+export async function deleteEmptySubject(subjectId: string): Promise<SubjectDeleteResponse> {
+  return subjectDeleteResponseSchema.parse(
+    await apiFetch(`/api/subjects/${encodeURIComponent(subjectId)}`, {
+      method: "DELETE",
     }),
   );
 }
