@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, BookOpen, Check, Plus } from "lucide-react";
+import { ArrowLeft, BookOpen, Check, GitCompare, Layers, Plus, ShieldCheck } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { CurriculumVersionSummaryDto, SourceCategory } from "@ipa/contracts";
@@ -20,10 +20,13 @@ import {
 } from "./curriculum-api";
 import { curriculumKeys } from "./curriculum-keys";
 import { CurriculumReviewStep } from "./CurriculumReviewStep";
+import { EnrichmentWorkspace } from "./EnrichmentWorkspace";
 import { ExtractionStep } from "./ExtractionStep";
 import { VersionStatusBadge } from "./ProvenanceBadge";
 import { SourceUploadStep } from "./SourceUploadStep";
+import { VersionHistoryCompareWorkspace } from "./VersionHistoryCompareWorkspace";
 
+type StudioWorkspace = "officiel" | "enrichissement" | "historique";
 type StudioStep = "importer" | "analyser" | "reviser" | "approuver";
 
 const STEPS_LIST: ReadonlyArray<{
@@ -44,8 +47,18 @@ const VERSION_STATUS_LABEL: Record<CurriculumVersionSummaryDto["status"], string
   superseded: "Remplacée",
 };
 
+function parseWorkspaceTab(raw: string | null): StudioWorkspace {
+  if (raw === "enrichissement" || raw === "historique") {
+    return raw;
+  }
+  return "officiel";
+}
+
 export function CurriculumStudioPage() {
-  const { subjectId: routeSubjectId } = useParams<{ subjectId?: string }>();
+  const { subjectId: routeSubjectId, versionId: routeVersionId } = useParams<{
+    subjectId?: string;
+    versionId?: string;
+  }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
@@ -55,6 +68,17 @@ export function CurriculumStudioPage() {
     step: StudioStep;
   } | null>(null);
   const [uploadingCategory, setUploadingCategory] = useState<SourceCategory | null>(null);
+  const [highlightedAmendmentId, setHighlightedAmendmentId] = useState<string | null>(null);
+
+  const activeWorkspace = parseWorkspaceTab(searchParams.get("tab"));
+
+  // Server-authoritative resolution when opened via /formateur/curriculum/:versionId deep link.
+  const deepLinkVersionQuery = useQuery({
+    queryKey: curriculumKeys.version(routeVersionId ?? ""),
+    queryFn: () => fetchCurriculumVersion(routeVersionId!),
+    enabled: Boolean(routeVersionId),
+    retry: false,
+  });
 
   const subjectsQuery = useQuery({
     queryKey: subjectKeys.list(),
@@ -62,8 +86,10 @@ export function CurriculumStudioPage() {
   });
 
   const subjects = subjectsQuery.data ?? [];
-  const activeSubject = routeSubjectId
-    ? subjects.find((subject) => subject.id === routeSubjectId)
+  const resolvedSubjectId =
+    routeSubjectId ?? deepLinkVersionQuery.data?.proposal.subjectId ?? undefined;
+  const activeSubject = resolvedSubjectId
+    ? subjects.find((subject) => subject.id === resolvedSubjectId)
     : (subjects.find((subject) => subject.status === "active") ?? subjects[0]);
   const activeSubjectId = activeSubject?.id ?? "";
 
@@ -80,15 +106,15 @@ export function CurriculumStudioPage() {
   });
 
   const versions = versionsQuery.data ?? [];
-  const requestedVersionId = searchParams.get("versionId");
+  const requestedVersionId = routeVersionId ?? searchParams.get("versionId");
   const selectedSummary =
     versions.find((version) => version.id === requestedVersionId) ?? versions[0];
-  const activeVersionId = selectedSummary?.id ?? "";
+  const activeVersionId = routeVersionId ?? selectedSummary?.id ?? "";
 
   const versionDetailQuery = useQuery({
     queryKey: curriculumKeys.version(activeVersionId),
     queryFn: () => fetchCurriculumVersion(activeVersionId),
-    enabled: activeVersionId !== "",
+    enabled: activeVersionId !== "" && !routeVersionId,
   });
 
   const uploadMutation = useMutation({
@@ -104,10 +130,11 @@ export function CurriculumStudioPage() {
             category: input.category,
           });
     },
-    onSuccess: async () => {
+    onSuccess: async (doc) => {
       setUploadingCategory(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: curriculumKeys.sources(activeSubjectId) }),
+        queryClient.invalidateQueries({ queryKey: curriculumKeys.sourceVersions(doc.id) }),
         queryClient.invalidateQueries({ queryKey: curriculumKeys.versions(activeSubjectId) }),
         activeVersionId
           ? queryClient.invalidateQueries({ queryKey: curriculumKeys.version(activeVersionId) })
@@ -123,14 +150,18 @@ export function CurriculumStudioPage() {
     mutationFn: () => extractSubjectCurriculum(activeSubjectId),
     onSuccess: async (extracted) => {
       queryClient.setQueryData(curriculumKeys.version(extracted.versionId), extracted);
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("versionId", extracted.versionId);
-          return next;
-        },
-        { replace: true },
-      );
+      if (routeVersionId) {
+        void navigate(`/formateur/curriculum/${extracted.versionId}`, { replace: true });
+      } else {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set("versionId", extracted.versionId);
+            return next;
+          },
+          { replace: true },
+        );
+      }
       await queryClient.invalidateQueries({ queryKey: curriculumKeys.versions(activeSubjectId) });
       setStepSelection({ subjectId: activeSubjectId, step: "reviser" });
     },
@@ -166,12 +197,54 @@ export function CurriculumStudioPage() {
   const approveMutation = useMutation({
     mutationFn: (note?: string) => approveCurriculumVersion(activeVersionId, note),
     onSuccess: async () => {
+      const priorApprovedId = versions.find(
+        (v) => v.status === "approved" && v.id !== activeVersionId,
+      )?.id;
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: curriculumKeys.versions(activeSubjectId) }),
+        queryClient.invalidateQueries({ queryKey: curriculumKeys.subject(activeSubjectId) }),
         queryClient.invalidateQueries({ queryKey: curriculumKeys.version(activeVersionId) }),
+        priorApprovedId
+          ? queryClient.invalidateQueries({ queryKey: curriculumKeys.version(priorApprovedId) })
+          : Promise.resolve(),
       ]);
     },
   });
+
+  // Deep-link loading / authorization failure gates (backend is authoritative; never leak existence).
+  if (routeVersionId && deepLinkVersionQuery.isPending) {
+    return (
+      <section className="rounded-lg border border-border bg-surface p-8 text-sm text-text-secondary shadow-sm">
+        Chargement de la version de curriculum…
+      </section>
+    );
+  }
+
+  if (routeVersionId && deepLinkVersionQuery.error) {
+    const isForbidden =
+      deepLinkVersionQuery.error instanceof ApiError &&
+      (deepLinkVersionQuery.error.status === 403 || deepLinkVersionQuery.error.status === 404);
+    const message =
+      deepLinkVersionQuery.error instanceof ApiError
+        ? deepLinkVersionQuery.error.message
+        : "Impossible d'accéder à cette version de curriculum.";
+    return (
+      <section
+        role="alert"
+        className="rounded-lg border border-status-red-border bg-status-red-light p-8 shadow-sm space-y-3"
+      >
+        <h1 className="text-2xl font-semibold tracking-tight text-status-red-fg">
+          {isForbidden ? "Version inaccessible ou introuvable" : "Erreur de chargement"}
+        </h1>
+        <p className="text-sm text-status-red-fg">{message}</p>
+        <Link
+          to="/formateur/subjects"
+          className="inline-flex h-9 items-center rounded-md border border-border bg-surface px-4 text-sm font-medium text-text-primary hover:bg-surface-secondary"
+        >
+          Retour aux matières
+        </Link>
+      </section>
+    );
+  }
 
   if (subjectsQuery.isPending) {
     return (
@@ -231,9 +304,12 @@ export function CurriculumStudioPage() {
     );
   }
 
-  if (routeSubjectId && !activeSubject) {
+  if ((routeSubjectId || routeVersionId) && !activeSubject) {
     return (
-      <section className="rounded-lg border border-status-red-border bg-status-red-light p-8 shadow-sm">
+      <section
+        role="alert"
+        className="rounded-lg border border-status-red-border bg-status-red-light p-8 shadow-sm"
+      >
         <h1 className="text-2xl font-semibold tracking-tight text-status-red-fg">
           Matière introuvable
         </h1>
@@ -255,8 +331,10 @@ export function CurriculumStudioPage() {
   }
 
   const sources = sourcesQuery.data ?? [];
-  const extraction = versionDetailQuery.data;
+  const extraction = routeVersionId ? deepLinkVersionQuery.data : versionDetailQuery.data;
   const activeVersionMeta = extraction?.version ?? selectedSummary;
+  const previousApproved =
+    versions.find((v) => v.status === "approved" && v.id !== activeVersionId) ?? null;
 
   const defaultStep: StudioStep = activeVersionId
     ? activeVersionMeta?.status === "approved"
@@ -270,18 +348,39 @@ export function CurriculumStudioPage() {
     setStepSelection({ subjectId: activeSubjectId, step });
   }
 
+  function switchWorkspace(workspace: StudioWorkspace, focusAmendmentId?: string) {
+    setHighlightedAmendmentId(focusAmendmentId ?? null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (workspace === "officiel") {
+          next.delete("tab");
+        } else {
+          next.set("tab", workspace);
+        }
+        return next;
+      },
+      { replace: false },
+    );
+  }
+
   function selectVersion(versionId: string) {
     correctionMutation.reset();
     resolveMutation.reset();
     approveMutation.reset();
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.set("versionId", versionId);
-        return next;
-      },
-      { replace: true },
-    );
+    if (routeVersionId) {
+      const tabQuery = activeWorkspace !== "officiel" ? `?tab=${activeWorkspace}` : "";
+      void navigate(`/formateur/curriculum/${versionId}${tabQuery}`);
+    } else {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("versionId", versionId);
+          return next;
+        },
+        { replace: true },
+      );
+    }
     setStepSelection({ subjectId: activeSubjectId, step: "reviser" });
   }
 
@@ -337,7 +436,7 @@ export function CurriculumStudioPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {!routeSubjectId && subjects.length > 1 ? (
+          {!routeSubjectId && !routeVersionId && subjects.length > 1 ? (
             <div className="flex items-center gap-1.5">
               <label
                 htmlFor="studio-subject-select"
@@ -396,6 +495,58 @@ export function CurriculumStudioPage() {
         </div>
       </header>
 
+      {/* Three Distinct Studio Workspaces (spec4 §3.5) */}
+      <nav
+        aria-label="Espaces du Studio Curriculum"
+        role="tablist"
+        className="flex flex-wrap items-center gap-2 border-b border-border pb-3"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeWorkspace === "officiel"}
+          onClick={() => switchWorkspace("officiel")}
+          className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-xs font-medium transition-colors ${
+            activeWorkspace === "officiel"
+              ? "border-primary-cobalt bg-primary-cobalt text-white shadow-xs"
+              : "border-border bg-surface text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+          }`}
+        >
+          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          <span>Référentiel officiel</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeWorkspace === "enrichissement"}
+          onClick={() => switchWorkspace("enrichissement")}
+          className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-xs font-medium transition-colors ${
+            activeWorkspace === "enrichissement"
+              ? "border-primary-cobalt bg-primary-cobalt text-white shadow-xs"
+              : "border-border bg-surface text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+          }`}
+        >
+          <Layers className="h-4 w-4" aria-hidden="true" />
+          <span>Enrichissement pédagogique</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeWorkspace === "historique"}
+          onClick={() => switchWorkspace("historique")}
+          className={`inline-flex h-9 items-center gap-2 rounded-md border px-3.5 text-xs font-medium transition-colors ${
+            activeWorkspace === "historique"
+              ? "border-primary-cobalt bg-primary-cobalt text-white shadow-xs"
+              : "border-border bg-surface text-text-secondary hover:bg-surface-secondary hover:text-text-primary"
+          }`}
+        >
+          <GitCompare className="h-4 w-4" aria-hidden="true" />
+          <span>Historique & Comparaison</span>
+        </button>
+      </nav>
+
       {initialLoadError ? (
         <div
           role="alert"
@@ -407,134 +558,159 @@ export function CurriculumStudioPage() {
         </div>
       ) : null}
 
-      {/* 4-Step Wizard Stepper */}
-      <section
-        aria-label="Étapes du Studio Curriculum"
-        className="rounded-lg border border-border bg-surface p-4 shadow-xs"
-      >
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-          {STEPS_LIST.map((step, index) => {
-            const currentIndex = STEPS_LIST.findIndex((item) => item.id === currentStep);
-            const isCurrent = currentStep === step.id;
-            const isPassed = currentIndex > index || activeVersionMeta?.status === "approved";
-            const requiresExtraction =
-              (step.id === "reviser" || step.id === "approuver") && !extraction;
+      {/* Workspace 1: Référentiel officiel */}
+      {activeWorkspace === "officiel" ? (
+        <div className="space-y-6">
+          <section
+            aria-label="Étapes du Studio Curriculum"
+            className="rounded-lg border border-border bg-surface p-4 shadow-xs"
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              {STEPS_LIST.map((step, index) => {
+                const currentIndex = STEPS_LIST.findIndex((item) => item.id === currentStep);
+                const isCurrent = currentStep === step.id;
+                const isPassed = currentIndex > index || activeVersionMeta?.status === "approved";
+                const requiresExtraction =
+                  (step.id === "reviser" || step.id === "approuver") && !extraction;
 
-            return (
-              <div key={step.id} className="flex min-w-0 items-center">
-                {index > 0 ? (
-                  <span
-                    aria-hidden="true"
-                    className={`mr-2 hidden h-px flex-1 border-t sm:block ${
-                      isPassed ? "border-primary-cobalt" : "border-border"
-                    }`}
-                  />
-                ) : null}
-                <button
-                  type="button"
-                  disabled={requiresExtraction}
-                  aria-current={isCurrent ? "step" : undefined}
-                  onClick={() => setStepOverride(step.id)}
-                  className={`flex min-w-0 flex-1 items-center gap-2 rounded-md p-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    isCurrent ? "bg-primary-cobalt-light" : "hover:bg-surface-secondary"
-                  }`}
-                >
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                      isCurrent
-                        ? "bg-primary-cobalt text-white shadow-xs"
-                        : isPassed
-                          ? "border border-primary-cobalt-border bg-primary-cobalt-light text-primary-cobalt"
-                          : "border border-border bg-surface-secondary text-text-muted"
-                    }`}
-                  >
-                    {isPassed ? <Check className="h-4 w-4" aria-hidden="true" /> : step.number}
-                  </span>
-                  <span className="min-w-0">
-                    <span
-                      className={`block truncate text-xs font-semibold ${
-                        isCurrent ? "text-primary-cobalt" : "text-text-primary"
+                return (
+                  <div key={step.id} className="flex min-w-0 items-center">
+                    {index > 0 ? (
+                      <span
+                        aria-hidden="true"
+                        className={`mr-2 hidden h-px flex-1 border-t sm:block ${
+                          isPassed ? "border-primary-cobalt" : "border-border"
+                        }`}
+                      />
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={requiresExtraction}
+                      aria-current={isCurrent ? "step" : undefined}
+                      onClick={() => setStepOverride(step.id)}
+                      className={`flex min-w-0 flex-1 items-center gap-2 rounded-md p-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isCurrent ? "bg-primary-cobalt-light" : "hover:bg-surface-secondary"
                       }`}
                     >
-                      {step.number}. {step.label}
-                    </span>
-                    <span className="block truncate text-xs text-text-muted">{step.desc}</span>
-                  </span>
-                </button>
-              </div>
-            );
-          })}
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                          isCurrent
+                            ? "bg-primary-cobalt text-white shadow-xs"
+                            : isPassed
+                              ? "border border-primary-cobalt-border bg-primary-cobalt-light text-primary-cobalt"
+                              : "border border-border bg-surface-secondary text-text-muted"
+                        }`}
+                      >
+                        {isPassed ? <Check className="h-4 w-4" aria-hidden="true" /> : step.number}
+                      </span>
+                      <span className="min-w-0">
+                        <span
+                          className={`block truncate text-xs font-semibold ${
+                            isCurrent ? "text-primary-cobalt" : "text-text-primary"
+                          }`}
+                        >
+                          {step.number}. {step.label}
+                        </span>
+                        <span className="block truncate text-xs text-text-muted">{step.desc}</span>
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {currentStep === "importer" ? (
+            <SourceUploadStep
+              sources={sources}
+              versions={versions}
+              isUploading={uploadMutation.isPending}
+              uploadingCategory={uploadingCategory}
+              uploadError={uploadMutation.error}
+              onUpload={(input) => {
+                uploadMutation.mutate(input);
+              }}
+              onProceedToExtract={() => setStepOverride("analyser")}
+            />
+          ) : null}
+
+          {currentStep === "analyser" ? (
+            <ExtractionStep
+              sources={sources}
+              subjectPlannedHours={activeSubject.plannedHours}
+              extraction={extraction}
+              isExtracting={extractMutation.isPending}
+              extractError={extractMutation.error}
+              onBackToUpload={() => setStepOverride("importer")}
+              onRunExtraction={() => {
+                extractMutation.mutate();
+              }}
+              onProceedToReview={() => setStepOverride("reviser")}
+            />
+          ) : null}
+
+          {currentStep === "reviser" && extraction ? (
+            <CurriculumReviewStep
+              key={extraction.versionId}
+              subjectPlannedHours={activeSubject.plannedHours}
+              sources={sources}
+              extraction={extraction}
+              isBusy={correctionMutation.isPending || resolveMutation.isPending}
+              mutationError={correctionMutation.error ?? resolveMutation.error}
+              onApplyCorrection={async (fieldPath, value) => {
+                await correctionMutation.mutateAsync({ fieldPath, value });
+              }}
+              onResolveIssue={async (issueId, decision) => {
+                await resolveMutation.mutateAsync({ issueId, decision });
+              }}
+              onGoToSources={() => setStepOverride("importer")}
+              onGoToExtract={() => setStepOverride("analyser")}
+              onGoToApprove={() => setStepOverride("approuver")}
+            />
+          ) : null}
+
+          {currentStep === "reviser" && !extraction && versionDetailQuery.isPending ? (
+            <section className="rounded-lg border border-border bg-surface p-8 text-sm text-text-secondary shadow-xs">
+              Chargement de la révision du curriculum…
+            </section>
+          ) : null}
+
+          {currentStep === "approuver" && extraction ? (
+            <ApprovalStep
+              key={extraction.versionId}
+              subjectId={activeSubjectId}
+              previousApproved={previousApproved}
+              subjectPlannedHours={activeSubject.plannedHours}
+              sources={sources}
+              extraction={extraction}
+              isApproving={approveMutation.isPending}
+              approveError={approveMutation.error}
+              onBackToReview={() => setStepOverride("reviser")}
+              onBackToExtract={() => setStepOverride("analyser")}
+              onApprove={async (note) => {
+                await approveMutation.mutateAsync(note);
+              }}
+            />
+          ) : null}
         </div>
-      </section>
+      ) : null}
 
-      {currentStep === "importer" ? (
-        <SourceUploadStep
-          sources={sources}
+      {/* Workspace 2: Enrichissement pédagogique (Formateur) */}
+      {activeWorkspace === "enrichissement" ? (
+        <EnrichmentWorkspace
+          subjectId={activeSubjectId}
           versions={versions}
-          isUploading={uploadMutation.isPending}
-          uploadingCategory={uploadingCategory}
-          uploadError={uploadMutation.error}
-          onUpload={(input) => {
-            uploadMutation.mutate(input);
-          }}
-          onProceedToExtract={() => setStepOverride("analyser")}
+          highlightedAmendmentId={highlightedAmendmentId}
         />
       ) : null}
 
-      {currentStep === "analyser" ? (
-        <ExtractionStep
-          sources={sources}
-          subjectPlannedHours={activeSubject.plannedHours}
-          extraction={extraction}
-          isExtracting={extractMutation.isPending}
-          extractError={extractMutation.error}
-          onBackToUpload={() => setStepOverride("importer")}
-          onRunExtraction={() => {
-            extractMutation.mutate();
-          }}
-          onProceedToReview={() => setStepOverride("reviser")}
-        />
-      ) : null}
-
-      {currentStep === "reviser" && extraction ? (
-        <CurriculumReviewStep
-          key={extraction.versionId}
-          subjectPlannedHours={activeSubject.plannedHours}
-          sources={sources}
-          extraction={extraction}
-          isBusy={correctionMutation.isPending || resolveMutation.isPending}
-          mutationError={correctionMutation.error ?? resolveMutation.error}
-          onApplyCorrection={async (fieldPath, value) => {
-            await correctionMutation.mutateAsync({ fieldPath, value });
-          }}
-          onResolveIssue={async (issueId, decision) => {
-            await resolveMutation.mutateAsync({ issueId, decision });
-          }}
-          onGoToSources={() => setStepOverride("importer")}
-          onGoToExtract={() => setStepOverride("analyser")}
-          onGoToApprove={() => setStepOverride("approuver")}
-        />
-      ) : null}
-
-      {currentStep === "reviser" && !extraction && versionDetailQuery.isPending ? (
-        <section className="rounded-lg border border-border bg-surface p-8 text-sm text-text-secondary shadow-xs">
-          Chargement de la révision du curriculum…
-        </section>
-      ) : null}
-
-      {currentStep === "approuver" && extraction ? (
-        <ApprovalStep
-          key={extraction.versionId}
-          subjectPlannedHours={activeSubject.plannedHours}
-          sources={sources}
-          extraction={extraction}
-          isApproving={approveMutation.isPending}
-          approveError={approveMutation.error}
-          onBackToReview={() => setStepOverride("reviser")}
-          onBackToExtract={() => setStepOverride("analyser")}
-          onApprove={async (note) => {
-            await approveMutation.mutateAsync(note);
-          }}
+      {/* Workspace 3: Historique & Comparaison */}
+      {activeWorkspace === "historique" ? (
+        <VersionHistoryCompareWorkspace
+          subjectId={activeSubjectId}
+          versions={versions}
+          activeVersionId={activeVersionId}
+          onNavigateToAmendment={(amendmentId) => switchWorkspace("enrichissement", amendmentId)}
         />
       ) : null}
     </div>

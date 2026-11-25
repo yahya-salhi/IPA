@@ -8,6 +8,7 @@ import {
   formatShortHash,
   SOURCE_CATEGORY_META,
 } from "./curriculum-view-model";
+import { SourceVersionHistoryPanel } from "./SourceVersionHistoryPanel";
 
 interface SourceUploadStepProps {
   sources: readonly SourceDocument[];
@@ -168,6 +169,10 @@ export function SourceUploadStep({
                         </dd>
                       </div>
                     </dl>
+                    <SourceVersionHistoryPanel
+                      sourceId={existing.id}
+                      currentVersionNumber={existing.versionNumber}
+                    />
                     {extraDocs.length > 0 ? (
                       <ul className="space-y-1 text-xs text-text-secondary">
                         {extraDocs.map((doc) => (

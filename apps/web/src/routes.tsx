@@ -59,6 +59,7 @@ export const router = createBrowserRouter([
       { path: "subjects/:subjectId/edit", element: <SubjectFormPage /> },
       { path: "subjects/:subjectId/curriculum", element: <CurriculumStudioPage /> },
       { path: "curriculum", element: <CurriculumStudioPage /> },
+      { path: "curriculum/:versionId", element: <CurriculumStudioPage /> },
       {
         path: "sessions",
         element: (

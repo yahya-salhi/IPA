@@ -1,7 +1,12 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Lock, ShieldCheck, XCircle } from "lucide-react";
-import type { ExtractionResponse, SourceDocument } from "@ipa/contracts";
+import type {
+  CurriculumVersionSummaryDto,
+  ExtractionResponse,
+  SourceDocument,
+} from "@ipa/contracts";
 import { ApiError } from "../../api/api-client";
+import { ApprovalImpactPreview } from "./ApprovalImpactPreview";
 import {
   canApproveVersion,
   formatFrenchDateTime,
@@ -12,6 +17,8 @@ import { HoursReconciliationCard } from "./HoursReconciliationCard";
 import { VersionStatusBadge } from "./ProvenanceBadge";
 
 interface ApprovalStepProps {
+  subjectId?: string;
+  previousApproved?: CurriculumVersionSummaryDto | null;
   subjectPlannedHours: number;
   sources: readonly SourceDocument[];
   extraction: ExtractionResponse;
@@ -23,6 +30,8 @@ interface ApprovalStepProps {
 }
 
 export function ApprovalStep({
+  subjectId,
+  previousApproved = null,
   subjectPlannedHours,
   sources,
   extraction,
@@ -121,6 +130,15 @@ export function ApprovalStep({
               Relancer l'extraction
             </button>
           </div>
+        ) : null}
+
+        {!isApproved && !isSuperseded && !isStale && previousApproved && subjectId && version ? (
+          <ApprovalImpactPreview
+            subjectId={subjectId}
+            previousApproved={previousApproved}
+            candidateVersionId={extraction.versionId}
+            candidateVersionNumber={version.versionNumber}
+          />
         ) : null}
 
         {/* Contrôles pré-approbation */}
@@ -235,7 +253,9 @@ export function ApprovalStep({
               type="button"
               disabled={!approvable || isApproving}
               onClick={() => {
-                void onApprove(note);
+                void onApprove(note).catch(() => {
+                  // Server error is surfaced through approveError state.
+                });
               }}
               className="inline-flex h-9 items-center gap-2 rounded-md bg-primary-cobalt px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-primary-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60"
             >

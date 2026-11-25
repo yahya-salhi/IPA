@@ -1,17 +1,42 @@
 import {
+  amendmentApproveRequestSchema,
+  amendmentCompatibilityResponseSchema,
+  amendmentConfirmCompatibilityRequestSchema,
+  amendmentCreateRequestSchema,
+  amendmentListResponseSchema,
+  amendmentNewVersionRequestSchema,
+  amendmentRejectRequestSchema,
+  amendmentResponseSchema,
+  amendmentRevokeCompatibilityRequestSchema,
+  amendmentUpdateDraftRequestSchema,
   curriculumApprovalResponseSchema,
+  curriculumCompareResponseSchema,
   curriculumCorrectionSchema,
   curriculumVersionListResponseSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
   issueResolutionResponseSchema,
+  reReviewFlagListResponseSchema,
+  resolveReReviewFlagRequestSchema,
+  resolveReReviewFlagResponseSchema,
   sourceDocumentListResponseSchema,
   sourceDocumentSchema,
+  sourceDocumentVersionHistoryResponseSchema,
+  type AmendmentCompatibilityResponse,
+  type AmendmentCreateRequest,
+  type AmendmentListResponse,
+  type AmendmentNewVersionRequest,
+  type AmendmentUpdateDraftRequest,
+  type CurriculumCompareResponse,
   type CurriculumCorrection,
+  type CurriculumReReviewFlagDto,
   type CurriculumVersionSummaryDto,
   type ExtractionResponse,
+  type InstructorAmendmentDto,
+  type ReReviewFlagStatus,
   type SourceCategory,
   type SourceDocument,
+  type SourceDocumentVersionHistoryResponse,
 } from "@ipa/contracts";
 import { apiFetch, apiUpload } from "../../api/api-client";
 
@@ -42,6 +67,13 @@ function buildSourceQuery(filename: string, category: SourceCategory): string {
 export async function fetchSubjectSources(subjectId: string): Promise<SourceDocument[]> {
   const raw = await apiFetch(`/api/curriculum/subjects/${encodeURIComponent(subjectId)}/sources`);
   return sourceDocumentListResponseSchema.parse(raw).documents;
+}
+
+export async function fetchSourceVersionHistory(
+  sourceId: string,
+): Promise<SourceDocumentVersionHistoryResponse> {
+  const raw = await apiFetch(`/api/curriculum/sources/${encodeURIComponent(sourceId)}/versions`);
+  return sourceDocumentVersionHistoryResponseSchema.parse(raw);
 }
 
 export async function uploadSubjectSource(
@@ -127,4 +159,179 @@ export async function approveCurriculumVersion(
     body: trimmed ? { note: trimmed } : {},
   });
   return curriculumApprovalResponseSchema.parse(raw);
+}
+
+export async function compareCurriculumVersions(
+  subjectId: string,
+  fromVersionId: string,
+  toVersionId: string,
+): Promise<CurriculumCompareResponse> {
+  const params = new URLSearchParams({ fromVersionId, toVersionId });
+  const raw = await apiFetch(
+    `/api/curriculum/subjects/${encodeURIComponent(subjectId)}/compare?${params.toString()}`,
+  );
+  return curriculumCompareResponseSchema.parse(raw);
+}
+
+export async function fetchReReviewFlags(
+  subjectId: string,
+  options?: { toVersionId?: string; status?: ReReviewFlagStatus },
+): Promise<CurriculumReReviewFlagDto[]> {
+  const params = new URLSearchParams();
+  if (options?.toVersionId) params.set("toVersionId", options.toVersionId);
+  if (options?.status) params.set("status", options.status);
+  const query = params.toString();
+  const raw = await apiFetch(
+    `/api/curriculum/subjects/${encodeURIComponent(subjectId)}/re-review-flags${query ? `?${query}` : ""}`,
+  );
+  return reReviewFlagListResponseSchema.parse(raw).flags;
+}
+
+export async function resolveStructuralReReviewFlag(
+  flagId: string,
+  resolutionNote: string,
+): Promise<CurriculumReReviewFlagDto> {
+  const body = resolveReReviewFlagRequestSchema.parse({ resolutionNote });
+  const raw = await apiFetch(
+    `/api/curriculum/re-review-flags/${encodeURIComponent(flagId)}/resolve`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return resolveReReviewFlagResponseSchema.parse(raw).flag;
+}
+
+export async function fetchSubjectAmendments(
+  subjectId: string,
+  curriculumVersionId?: string,
+): Promise<AmendmentListResponse> {
+  const query = curriculumVersionId
+    ? `?${new URLSearchParams({ curriculumVersionId }).toString()}`
+    : "";
+  const raw = await apiFetch(
+    `/api/curriculum/subjects/${encodeURIComponent(subjectId)}/amendments${query}`,
+  );
+  return amendmentListResponseSchema.parse(raw);
+}
+
+export async function createAmendment(
+  subjectId: string,
+  input: AmendmentCreateRequest,
+): Promise<InstructorAmendmentDto> {
+  const body = amendmentCreateRequestSchema.parse(input);
+  const raw = await apiFetch(
+    `/api/curriculum/subjects/${encodeURIComponent(subjectId)}/amendments`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return amendmentResponseSchema.parse(raw).amendment;
+}
+
+export async function updateAmendmentDraft(
+  amendmentId: string,
+  input: AmendmentUpdateDraftRequest,
+): Promise<InstructorAmendmentDto> {
+  const body = amendmentUpdateDraftRequestSchema.parse(input);
+  const raw = await apiFetch(`/api/curriculum/amendments/${encodeURIComponent(amendmentId)}`, {
+    method: "PATCH",
+    body,
+  });
+  return amendmentResponseSchema.parse(raw).amendment;
+}
+
+export async function createNewAmendmentVersion(
+  amendmentId: string,
+  input: AmendmentNewVersionRequest,
+): Promise<InstructorAmendmentDto> {
+  const body = amendmentNewVersionRequestSchema.parse(input);
+  const raw = await apiFetch(
+    `/api/curriculum/amendments/${encodeURIComponent(amendmentId)}/versions`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return amendmentResponseSchema.parse(raw).amendment;
+}
+
+export async function submitAmendmentForReview(
+  amendmentId: string,
+): Promise<InstructorAmendmentDto> {
+  const raw = await apiFetch(
+    `/api/curriculum/amendments/${encodeURIComponent(amendmentId)}/submit`,
+    {
+      method: "POST",
+      body: {},
+    },
+  );
+  return amendmentResponseSchema.parse(raw).amendment;
+}
+
+export async function approveAmendment(
+  amendmentId: string,
+  reviewNote?: string,
+): Promise<InstructorAmendmentDto> {
+  const trimmed = reviewNote?.trim();
+  const body = amendmentApproveRequestSchema.parse(trimmed ? { reviewNote: trimmed } : {});
+  const raw = await apiFetch(
+    `/api/curriculum/amendments/${encodeURIComponent(amendmentId)}/approve`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return amendmentResponseSchema.parse(raw).amendment;
+}
+
+export async function rejectAmendment(
+  amendmentId: string,
+  reviewNote: string,
+): Promise<InstructorAmendmentDto> {
+  const body = amendmentRejectRequestSchema.parse({ reviewNote });
+  const raw = await apiFetch(
+    `/api/curriculum/amendments/${encodeURIComponent(amendmentId)}/reject`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return amendmentResponseSchema.parse(raw).amendment;
+}
+
+export async function confirmAmendmentCompatibility(
+  amendmentId: string,
+  curriculumVersionId: string,
+  note?: string,
+): Promise<AmendmentCompatibilityResponse> {
+  const trimmed = note?.trim();
+  const body = amendmentConfirmCompatibilityRequestSchema.parse(
+    trimmed ? { curriculumVersionId, note: trimmed } : { curriculumVersionId },
+  );
+  const raw = await apiFetch(
+    `/api/curriculum/amendments/${encodeURIComponent(amendmentId)}/compatibility`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return amendmentCompatibilityResponseSchema.parse(raw);
+}
+
+export async function revokeAmendmentCompatibility(
+  amendmentId: string,
+  compatibilityId: string,
+  revocationReason: string,
+): Promise<AmendmentCompatibilityResponse> {
+  const body = amendmentRevokeCompatibilityRequestSchema.parse({ revocationReason });
+  const raw = await apiFetch(
+    `/api/curriculum/amendments/${encodeURIComponent(amendmentId)}/compatibility/${encodeURIComponent(compatibilityId)}/revoke`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+  return amendmentCompatibilityResponseSchema.parse(raw);
 }

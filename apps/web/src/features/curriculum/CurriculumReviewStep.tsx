@@ -42,6 +42,7 @@ import {
   VersionStatusBadge,
 } from "./ProvenanceBadge";
 import { UnassignedOccurrenceCard } from "./UnassignedOccurrenceCard";
+import { SourceVersionHistoryPanel } from "./SourceVersionHistoryPanel";
 
 type ReviewTab = "structure" | "competencies" | "issues" | "sources";
 
@@ -940,6 +941,10 @@ export function CurriculumReviewStep({
                         <p className="font-mono text-text-muted">
                           {formatFileSize(doc.sizeBytes)} · SHA-256 {formatShortHash(doc.sha256)}
                         </p>
+                        <SourceVersionHistoryPanel
+                          sourceId={doc.id}
+                          currentVersionNumber={doc.versionNumber}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -1002,8 +1007,9 @@ export function CurriculumReviewStep({
             <h2 className="font-semibold text-text-primary">Couche officielle vs enrichissement</h2>
             <p className="leading-relaxed text-text-secondary">
               Cet espace porte uniquement sur la base officielle du curriculum (spec4 §3.5). Les
-              ajouts et amendements pédagogiques du Formateur relèvent d'une couche distincte
-              (ticket 05) et ne modifient jamais silencieusement les exigences officielles.
+              ajouts et amendements pédagogiques du Formateur relèvent de l'onglet distinct{" "}
+              <strong>Enrichissement pédagogique</strong> et ne modifient jamais silencieusement les
+              exigences officielles.
             </p>
           </section>
         </aside>
