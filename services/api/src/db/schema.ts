@@ -12,11 +12,20 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  AffectedSessionRef,
+  AmendmentKind,
+  AmendmentLifecycleStatus,
+  AmendmentOrigin,
+  AmendmentVisibility,
   ExtractedConflictValue,
   IssueResolution,
   IssueSeverity,
   ProvenanceReference,
+  ReReviewFlagStatus,
+  ReReviewResolutionTrigger,
+  ReReviewTargetType,
   SourceCategory,
+  SourceExtractionStatus,
 } from "@ipa/contracts";
 
 export const users = pgTable("users", {
@@ -97,6 +106,7 @@ export const sourceDocuments = pgTable(
     uploadedBy: uuid("uploaded_by")
       .notNull()
       .references(() => users.id),
+    currentVersionId: uuid("current_version_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -112,9 +122,16 @@ export const sourceDocumentVersions = pgTable(
       .references(() => sourceDocuments.id, { onDelete: "cascade" }),
     versionNumber: integer("version_number").notNull(),
     storageKey: text("storage_key").notNull(),
+    originalFilename: text("original_filename"),
+    mimeType: text("mime_type"),
+    sizeBytes: integer("size_bytes"),
     sha256: text("sha256"),
+    uploadedBy: uuid("uploaded_by").references(() => users.id),
     parserVersion: text("parser_version"),
-    extractionStatus: text("extraction_status").notNull().default("pending"),
+    extractionStatus: text("extraction_status")
+      .$type<SourceExtractionStatus>()
+      .notNull()
+      .default("pending"),
     extractedAt: timestamp("extracted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -135,6 +152,7 @@ export const curriculumVersions = pgTable(
     revisionId: uuid("revision_id").notNull().defaultRandom(),
     validatedRevisionId: uuid("validated_revision_id"),
     staleRevision: boolean("stale_revision").notNull().default(false),
+    supersedesVersionId: uuid("supersedes_version_id"),
     proposalJson: jsonb("proposal_json").$type<unknown>().notNull().default({}),
     approvedBy: uuid("approved_by").references(() => users.id),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
@@ -142,6 +160,23 @@ export const curriculumVersions = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("curriculum_versions_subject_idx").on(table.subjectId)],
+);
+
+export const curriculumVersionSources = pgTable(
+  "curriculum_version_sources",
+  {
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "cascade" }),
+    sourceDocumentVersionId: uuid("source_document_version_id")
+      .notNull()
+      .references(() => sourceDocumentVersions.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.curriculumVersionId, table.sourceDocumentVersionId] }),
+    index("curriculum_version_sources_doc_version_idx").on(table.sourceDocumentVersionId),
+  ],
 );
 
 export const modules = pgTable(
@@ -309,5 +344,122 @@ export const curriculumCorrections = pgTable(
   },
   (table) => [
     index("curriculum_corrections_version_idx").on(table.curriculumVersionId, table.fieldPath),
+  ],
+);
+
+export const instructorAmendments = pgTable(
+  "instructor_amendments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    amendmentGroupId: uuid("amendment_group_id").notNull().defaultRandom(),
+    versionNumber: integer("version_number").notNull(),
+    pinnedCurriculumVersionId: uuid("pinned_curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id),
+    origin: text("origin").$type<AmendmentOrigin>().notNull().default("instructor_defined"),
+    kind: text("kind").$type<AmendmentKind>().notNull(),
+    visibility: text("visibility").$type<AmendmentVisibility>().notNull().default("formateur"),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    reason: text("reason").notNull(),
+    affectedSessions: jsonb("affected_sessions").$type<AffectedSessionRef[]>().notNull(),
+    lifecycleStatus: text("lifecycle_status")
+      .$type<AmendmentLifecycleStatus>()
+      .notNull()
+      .default("draft"),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id),
+    reviewedBy: uuid("reviewed_by").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewNote: text("review_note"),
+    supersededById: uuid("superseded_by_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("instructor_amendments_subject_idx").on(
+      table.subjectId,
+      table.amendmentGroupId,
+      table.versionNumber,
+    ),
+    index("instructor_amendments_pinned_version_idx").on(table.pinnedCurriculumVersionId),
+  ],
+);
+
+export const amendmentVersionCompatibilities = pgTable(
+  "amendment_version_compatibilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    amendmentId: uuid("amendment_id")
+      .notNull()
+      .references(() => instructorAmendments.id),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    confirmedBy: uuid("confirmed_by")
+      .notNull()
+      .references(() => users.id),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull().defaultNow(),
+    note: text("note"),
+    revokedBy: uuid("revoked_by").references(() => users.id),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revocationReason: text("revocation_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("amendment_compat_lookup_idx").on(
+      table.subjectId,
+      table.curriculumVersionId,
+      table.amendmentId,
+    ),
+  ],
+);
+
+export const curriculumReReviewFlags = pgTable(
+  "curriculum_re_review_flags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    fromVersionId: uuid("from_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id),
+    toVersionId: uuid("to_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id),
+    scopePolicy: text("scope_policy")
+      .$type<"future_sessions_only">()
+      .notNull()
+      .default("future_sessions_only"),
+    targetType: text("target_type").$type<ReReviewTargetType>().notNull(),
+    targetId: uuid("target_id").references(() => instructorAmendments.id),
+    targetKey: text("target_key").notNull(),
+    changeSummary: text("change_summary").notNull(),
+    diffDetails: jsonb("diff_details")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    status: text("status").$type<ReReviewFlagStatus>().notNull().default("pending_re_review"),
+    resolutionTrigger: text("resolution_trigger").$type<ReReviewResolutionTrigger>(),
+    resolutionRefId: uuid("resolution_ref_id"),
+    resolvedBy: uuid("resolved_by").references(() => users.id),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolutionNote: text("resolution_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("curriculum_re_review_flags_subject_idx").on(
+      table.subjectId,
+      table.toVersionId,
+      table.status,
+    ),
   ],
 );

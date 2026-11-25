@@ -3,16 +3,32 @@ import path from "node:path";
 import express, { Router } from "express";
 import { z } from "zod";
 import {
+  amendmentApproveRequestSchema,
+  amendmentCompatibilityResponseSchema,
+  amendmentConfirmCompatibilityRequestSchema,
+  amendmentCreateRequestSchema,
+  amendmentListResponseSchema,
+  amendmentNewVersionRequestSchema,
+  amendmentRejectRequestSchema,
+  amendmentResponseSchema,
+  amendmentRevokeCompatibilityRequestSchema,
+  amendmentUpdateDraftRequestSchema,
   curriculumApprovalRequestSchema,
   curriculumApprovalResponseSchema,
+  curriculumCompareResponseSchema,
   curriculumCorrectionSchema,
   curriculumVersionListResponseSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
   issueResolutionResponseSchema,
+  reReviewFlagListResponseSchema,
+  reReviewFlagStatusSchema,
+  resolveReReviewFlagRequestSchema,
+  resolveReReviewFlagResponseSchema,
   sourceCategorySchema,
   sourceDocumentListResponseSchema,
   sourceDocumentSchema,
+  sourceDocumentVersionHistoryResponseSchema,
 } from "@ipa/contracts";
 import type { AppDeps } from "../app-deps.js";
 import { buildCurriculumProposal, type ParsedSource } from "../domain/curriculum-extraction.js";
@@ -21,7 +37,19 @@ import { AppError } from "../http/errors.js";
 import { requireAuth, requireRole, requireSession } from "../http/session.js";
 import { validate } from "../http/validation.js";
 import {
+  approveAmendment,
+  confirmAmendmentCompatibility,
+  createAmendmentDraft,
+  createNewAmendmentVersion,
+  listSubjectAmendments,
+  rejectAmendment,
+  revokeAmendmentCompatibility,
+  submitAmendmentForReview,
+  updateAmendmentDraft,
+} from "../services/amendment-service.js";
+import {
   approveCurriculumVersion,
+  compareCurriculumVersions,
   computeSourceSetHashFromRecords,
   createCurriculumDraft,
   CurriculumApprovalBlockedError,
@@ -31,9 +59,12 @@ import {
   listCurriculumCorrections,
   listCurriculumIssues,
   listCurriculumVersions,
+  listReReviewFlags,
+  listSourceDocumentVersions,
   listSourceDocuments,
   recordCurriculumCorrection,
   resolveCurriculumIssue,
+  resolveStructuralReReviewFlag,
   type CurriculumVersionSummary,
   type ExtractedDocumentVersionUpdate,
 } from "../services/curriculum-service.js";
@@ -51,9 +82,26 @@ const subjectParamsSchema = z.object({ subjectId: z.uuid() });
 const versionParamsSchema = z.object({ versionId: z.uuid() });
 const issueParamsSchema = z.object({ issueId: z.uuid() });
 const sourceParamsSchema = z.object({ sourceId: z.uuid() });
+const amendmentParamsSchema = z.object({ amendmentId: z.uuid() });
+const compatibilityParamsSchema = z.object({
+  amendmentId: z.uuid(),
+  compatibilityId: z.uuid(),
+});
+const flagParamsSchema = z.object({ flagId: z.uuid() });
 const uploadQuerySchema = z.object({
   filename: z.string().min(1).max(255),
   category: sourceCategorySchema,
+});
+const compareQuerySchema = z.object({
+  fromVersionId: z.uuid(),
+  toVersionId: z.uuid(),
+});
+const reReviewFlagsQuerySchema = z.object({
+  toVersionId: z.uuid().optional(),
+  status: reReviewFlagStatusSchema.optional(),
+});
+const amendmentListQuerySchema = z.object({
+  curriculumVersionId: z.uuid().optional(),
 });
 
 function toVersionMetadata(version: CurriculumVersionSummary) {
@@ -257,6 +305,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           extraIssues: warnings,
           actorId,
           extractedDocumentVersions,
+          sourceDocumentVersionIds: documents.map((doc) => doc.versionId),
         });
         const issues = await listCurriculumIssues(deps.db, draft.id);
         const version = await getCurriculumVersion(deps.db, draft.id);
@@ -375,6 +424,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           versionId,
           actorId,
           note,
+          reReviewMarkers: deps.reReviewMarkers,
         });
         res.status(200).json(
           curriculumApprovalResponseSchema.parse({
@@ -452,6 +502,277 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
           uploadedBy: requireSession(req).sub,
         });
         res.status(201).json(sourceDocumentSchema.parse(record));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // ===========================================================================
+  // Ticket 05: Source version history, version comparison, re-review flags &
+  //            Formateur amendments (Instructor Enrichment layer)
+  // ===========================================================================
+
+  router.get(
+    "/sources/:sourceId/versions",
+    validate({ params: sourceParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { sourceId } = req.validated?.params as { sourceId: string };
+        const history = await listSourceDocumentVersions(
+          deps.db,
+          requireSession(req).sub,
+          sourceId,
+        );
+        res.status(200).json(sourceDocumentVersionHistoryResponseSchema.parse(history));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/subjects/:subjectId/compare",
+    validate({ params: subjectParamsSchema, query: compareQuerySchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const { fromVersionId, toVersionId } = req.validated?.query as {
+          fromVersionId: string;
+          toVersionId: string;
+        };
+        const compared = await compareCurriculumVersions(deps.db, requireSession(req).sub, {
+          subjectId,
+          fromVersionId,
+          toVersionId,
+        });
+        res.status(200).json(curriculumCompareResponseSchema.parse(compared));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/subjects/:subjectId/re-review-flags",
+    validate({ params: subjectParamsSchema, query: reReviewFlagsQuerySchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const { toVersionId, status } = req.validated?.query as {
+          toVersionId?: string;
+          status?: "pending_re_review" | "resolved";
+        };
+        const flags = await listReReviewFlags(deps.db, requireSession(req).sub, {
+          subjectId,
+          toVersionId,
+          status,
+        });
+        res.status(200).json(reReviewFlagListResponseSchema.parse({ flags }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/re-review-flags/:flagId/resolve",
+    validate({ params: flagParamsSchema, body: resolveReReviewFlagRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { flagId } = req.validated?.params as { flagId: string };
+        const { resolutionNote } = req.validated?.body as { resolutionNote: string };
+        const flag = await resolveStructuralReReviewFlag(deps.db, {
+          flagId,
+          actorId: requireSession(req).sub,
+          resolutionNote,
+        });
+        res.status(200).json(resolveReReviewFlagResponseSchema.parse({ flag }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/subjects/:subjectId/amendments",
+    validate({ params: subjectParamsSchema, query: amendmentListQuerySchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const { curriculumVersionId } = req.validated?.query as {
+          curriculumVersionId?: string;
+        };
+        const list = await listSubjectAmendments(deps.db, requireSession(req).sub, {
+          subjectId,
+          curriculumVersionId,
+        });
+        res.status(200).json(amendmentListResponseSchema.parse(list));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/subjects/:subjectId/amendments",
+    validate({ params: subjectParamsSchema, body: amendmentCreateRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const body = amendmentCreateRequestSchema.parse(req.validated?.body);
+        const amendment = await createAmendmentDraft(
+          deps.db,
+          requireSession(req).sub,
+          subjectId,
+          body,
+        );
+        res.status(201).json(amendmentResponseSchema.parse({ amendment }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    "/amendments/:amendmentId",
+    validate({ params: amendmentParamsSchema, body: amendmentUpdateDraftRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId } = req.validated?.params as { amendmentId: string };
+        const body = amendmentUpdateDraftRequestSchema.parse(req.validated?.body);
+        const amendment = await updateAmendmentDraft(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+          body,
+        );
+        res.status(200).json(amendmentResponseSchema.parse({ amendment }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/amendments/:amendmentId/versions",
+    validate({ params: amendmentParamsSchema, body: amendmentNewVersionRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId } = req.validated?.params as { amendmentId: string };
+        const body = amendmentNewVersionRequestSchema.parse(req.validated?.body);
+        const amendment = await createNewAmendmentVersion(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+          body,
+        );
+        res.status(201).json(amendmentResponseSchema.parse({ amendment }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/amendments/:amendmentId/submit",
+    validate({ params: amendmentParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId } = req.validated?.params as { amendmentId: string };
+        const amendment = await submitAmendmentForReview(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+        );
+        res.status(200).json(amendmentResponseSchema.parse({ amendment }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/amendments/:amendmentId/approve",
+    validate({ params: amendmentParamsSchema, body: amendmentApproveRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId } = req.validated?.params as { amendmentId: string };
+        const body = amendmentApproveRequestSchema.parse(req.validated?.body);
+        const amendment = await approveAmendment(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+          body,
+        );
+        res.status(200).json(amendmentResponseSchema.parse({ amendment }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/amendments/:amendmentId/reject",
+    validate({ params: amendmentParamsSchema, body: amendmentRejectRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId } = req.validated?.params as { amendmentId: string };
+        const body = amendmentRejectRequestSchema.parse(req.validated?.body);
+        const amendment = await rejectAmendment(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+          body,
+        );
+        res.status(200).json(amendmentResponseSchema.parse({ amendment }));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/amendments/:amendmentId/compatibility",
+    validate({ params: amendmentParamsSchema, body: amendmentConfirmCompatibilityRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId } = req.validated?.params as { amendmentId: string };
+        const body = amendmentConfirmCompatibilityRequestSchema.parse(req.validated?.body);
+        const result = await confirmAmendmentCompatibility(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+          body,
+        );
+        res.status(201).json(amendmentCompatibilityResponseSchema.parse(result));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/amendments/:amendmentId/compatibility/:compatibilityId/revoke",
+    validate({
+      params: compatibilityParamsSchema,
+      body: amendmentRevokeCompatibilityRequestSchema,
+    }),
+    async (req, res, next) => {
+      try {
+        const { amendmentId, compatibilityId } = req.validated?.params as {
+          amendmentId: string;
+          compatibilityId: string;
+        };
+        const body = amendmentRevokeCompatibilityRequestSchema.parse(req.validated?.body);
+        const result = await revokeAmendmentCompatibility(
+          deps.db,
+          requireSession(req).sub,
+          amendmentId,
+          compatibilityId,
+          body,
+        );
+        res.status(200).json(amendmentCompatibilityResponseSchema.parse(result));
       } catch (error) {
         next(error);
       }

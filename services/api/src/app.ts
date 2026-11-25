@@ -8,6 +8,7 @@ import { makeSubjectRouter } from "./routes/subject-routes.js";
 import { makeCurriculumRouter } from "./routes/curriculum-routes.js";
 import { makeHealthRouter } from "./routes/health-routes.js";
 import type { AppConfig } from "./app-deps.js";
+import { createDefaultReReviewMarkers } from "./ports/downstream-rereview-marker.js";
 import { createHttpSourceParser } from "./services/ai-engine-parser.js";
 
 export function createApp(config: AppConfig): express.Express {
@@ -16,6 +17,7 @@ export function createApp(config: AppConfig): express.Express {
     parser:
       config.parser ??
       createHttpSourceParser(config.env.AI_ENGINE_URL, config.env.AI_ENGINE_TIMEOUT_MS),
+    reReviewMarkers: config.reReviewMarkers ?? createDefaultReReviewMarkers(),
   };
   const app = express();
 

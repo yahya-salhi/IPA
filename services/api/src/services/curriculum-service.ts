@@ -3,11 +3,16 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   curriculumProposalSchema,
   type AppliedCorrection,
+  type CurriculumCompareResponse,
   type CurriculumIssue,
   type CurriculumProposal,
+  type CurriculumReReviewFlagDto,
+  type CurriculumVersionStatus,
   type ExtractedConflictValue,
   type ProvenanceReference,
+  type ReReviewFlagStatus,
   type SourceCategory,
+  type SourceDocumentVersionHistoryResponse,
 } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
 import {
@@ -15,7 +20,9 @@ import {
   competencies,
   curriculumCorrections,
   curriculumIssues,
+  curriculumReReviewFlags,
   curriculumSourceLinks,
+  curriculumVersionSources,
   curriculumVersions,
   evaluationCriteria,
   modules,
@@ -26,6 +33,10 @@ import {
   subjects,
 } from "../db/schema.js";
 import {
+  diffCurriculumProposals,
+  type SourceVersionRecordForDiff,
+} from "../domain/curriculum-diff.js";
+import {
   ALWAYS_BLOCKING_EXTRACTION_CODES,
   EXTRACTION_ISSUE_CODES,
   RESOLVABLE_ISSUE_CODES,
@@ -34,9 +45,16 @@ import {
 import { cleanRawModuleNumber, normalizeModuleNumber } from "../domain/module-identity.js";
 import { AppError, conflictError, forbiddenError, validationError } from "../http/errors.js";
 import {
+  createDefaultReReviewMarkers,
+  type DownstreamReReviewMarker,
+} from "../ports/downstream-rereview-marker.js";
+import {
   assertIssueAccess,
+  assertReReviewFlagAccess,
   assertSourceAccess,
+  assertSubjectAccess,
   assertVersionAccess,
+  assertVersionsInSubject,
   type DbExecutor,
 } from "./subject-access.js";
 
@@ -81,13 +99,15 @@ export interface CurriculumVersionSummary {
   id: string;
   subjectId: string;
   versionNumber: number;
-  status: string;
+  status: CurriculumVersionStatus;
   sourceSetHash: string;
   revisionId: string;
   validatedRevisionId: string | null;
   staleRevision: boolean;
+  supersedesVersionId: string | null;
   approvedBy: string | null;
   approvedAt: string | null;
+  createdAt: string;
 }
 
 export interface SourceSetHashEntry {
@@ -153,15 +173,15 @@ function toDocumentRecord(
     versionId: version.id,
     subjectId: document.subjectId,
     category: document.category,
-    originalFilename: document.originalFilename,
-    mimeType: document.mimeType,
-    sizeBytes: document.sizeBytes,
+    originalFilename: version.originalFilename ?? document.originalFilename,
+    mimeType: version.mimeType ?? document.mimeType,
+    sizeBytes: version.sizeBytes ?? document.sizeBytes,
     sha256: version.sha256 ?? document.sha256,
     storageKey: version.storageKey,
     versionNumber: version.versionNumber,
     parserVersion: version.parserVersion,
-    uploadedBy: document.uploadedBy,
-    uploadedAt: document.createdAt.toISOString(),
+    uploadedBy: version.uploadedBy ?? document.uploadedBy,
+    uploadedAt: version.createdAt.toISOString(),
   };
 }
 
@@ -300,11 +320,20 @@ export async function createSourceDocument(
           documentId: document.id,
           versionNumber: 1,
           storageKey: input.storageKey,
+          originalFilename: input.originalFilename,
+          mimeType: input.mimeType,
+          sizeBytes: input.sizeBytes,
           sha256: input.sha256,
+          uploadedBy: input.uploadedBy,
         })
         .returning(),
       "version du document source",
     );
+
+    await tx
+      .update(sourceDocuments)
+      .set({ currentVersionId: version.id })
+      .where(eq(sourceDocuments.id, document.id));
 
     await invalidateSubjectDrafts(tx, input.subjectId);
 
@@ -536,6 +565,7 @@ export async function createCurriculumDraft(
     extraIssues?: CurriculumIssue[];
     actorId: string;
     extractedDocumentVersions?: readonly ExtractedDocumentVersionUpdate[];
+    sourceDocumentVersionIds?: readonly string[];
   },
 ): Promise<{ id: string; versionNumber: number }> {
   const proposal = curriculumProposalSchema.parse(input.proposal);
@@ -546,7 +576,8 @@ export async function createCurriculumDraft(
     const report = validateCurriculumProposal(proposal, {
       subjectPlannedHours: subject.plannedHours,
     });
-    const currentSourceSetHash = await computeCurrentSourceSetHash(tx, proposal.subjectId);
+    const latestSourceRecords = await loadLatestSourceRecords(tx, proposal.subjectId);
+    const currentSourceSetHash = computeSourceSetHashFromRecords(latestSourceRecords);
     const sourceSetHash = input.sourceSetHash ?? currentSourceSetHash;
     const sourceMismatch =
       input.sourceSetHash !== undefined &&
@@ -582,6 +613,25 @@ export async function createCurriculumDraft(
     );
 
     await persistNormalizedProposal(tx, version.id, proposal);
+
+    const manifestVersionIds = Array.from(
+      new Set(
+        input.sourceDocumentVersionIds ??
+          input.extractedDocumentVersions?.map((item) => item.versionId) ??
+          latestSourceRecords.map((record) => record.versionId),
+      ),
+    );
+    if (manifestVersionIds.length > 0) {
+      await tx
+        .insert(curriculumVersionSources)
+        .values(
+          manifestVersionIds.map((sourceDocumentVersionId) => ({
+            curriculumVersionId: version.id,
+            sourceDocumentVersionId,
+          })),
+        )
+        .onConflictDoNothing();
+    }
 
     if (input.extractedDocumentVersions) {
       for (const item of input.extractedDocumentVersions) {
@@ -633,6 +683,13 @@ export async function createCurriculumDraft(
   });
 }
 
+function toVersionStatus(status: string): CurriculumVersionStatus {
+  if (status === "draft" || status === "approved" || status === "superseded") {
+    return status;
+  }
+  throw new Error(`Statut de version de curriculum inattendu : ${status}`);
+}
+
 export async function getCurriculumVersion(
   db: Db,
   versionId: string,
@@ -647,8 +704,10 @@ export async function getCurriculumVersion(
       revisionId: curriculumVersions.revisionId,
       validatedRevisionId: curriculumVersions.validatedRevisionId,
       staleRevision: curriculumVersions.staleRevision,
+      supersedesVersionId: curriculumVersions.supersedesVersionId,
       approvedBy: curriculumVersions.approvedBy,
       approvedAt: curriculumVersions.approvedAt,
+      createdAt: curriculumVersions.createdAt,
     })
     .from(curriculumVersions)
     .where(eq(curriculumVersions.id, versionId));
@@ -656,7 +715,9 @@ export async function getCurriculumVersion(
   if (!version) return null;
   return {
     ...version,
+    status: toVersionStatus(version.status),
     approvedAt: version.approvedAt?.toISOString() ?? null,
+    createdAt: version.createdAt.toISOString(),
   };
 }
 
@@ -675,8 +736,10 @@ export async function listCurriculumVersions(
       revisionId: curriculumVersions.revisionId,
       validatedRevisionId: curriculumVersions.validatedRevisionId,
       staleRevision: curriculumVersions.staleRevision,
+      supersedesVersionId: curriculumVersions.supersedesVersionId,
       approvedBy: curriculumVersions.approvedBy,
       approvedAt: curriculumVersions.approvedAt,
+      createdAt: curriculumVersions.createdAt,
     })
     .from(curriculumVersions)
     .where(eq(curriculumVersions.subjectId, subjectId))
@@ -687,7 +750,9 @@ export async function listCurriculumVersions(
     );
   return rows.map((version) => ({
     ...version,
+    status: toVersionStatus(version.status),
     approvedAt: version.approvedAt?.toISOString() ?? null,
+    createdAt: version.createdAt.toISOString(),
   }));
 }
 
@@ -831,14 +896,62 @@ function versionSummary(row: typeof curriculumVersions.$inferSelect): Curriculum
     id: row.id,
     subjectId: row.subjectId,
     versionNumber: row.versionNumber,
-    status: row.status,
+    status: toVersionStatus(row.status),
     sourceSetHash: row.sourceSetHash,
     revisionId: row.revisionId,
     validatedRevisionId: row.validatedRevisionId,
     staleRevision: row.staleRevision,
+    supersedesVersionId: row.supersedesVersionId,
     approvedBy: row.approvedBy,
     approvedAt: row.approvedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
   };
+}
+
+async function loadVersionSourceSnapshots(
+  dbOrTx: DbExecutor,
+  versionId: string,
+): Promise<SourceVersionRecordForDiff[]> {
+  const manifestRows = await dbOrTx
+    .select({
+      documentId: sourceDocumentVersions.documentId,
+      category: sourceDocuments.category,
+      versionId: sourceDocumentVersions.id,
+      versionNumber: sourceDocumentVersions.versionNumber,
+      originalFilename: sourceDocumentVersions.originalFilename,
+      sha256: sourceDocumentVersions.sha256,
+    })
+    .from(curriculumVersionSources)
+    .innerJoin(
+      sourceDocumentVersions,
+      eq(curriculumVersionSources.sourceDocumentVersionId, sourceDocumentVersions.id),
+    )
+    .innerJoin(sourceDocuments, eq(sourceDocumentVersions.documentId, sourceDocuments.id))
+    .where(eq(curriculumVersionSources.curriculumVersionId, versionId));
+
+  if (manifestRows.length > 0) {
+    return manifestRows;
+  }
+
+  // Fallback for legacy versions extracted before curriculum_version_sources existed.
+  const linkRows = await dbOrTx
+    .selectDistinct({
+      documentId: sourceDocumentVersions.documentId,
+      category: sourceDocuments.category,
+      versionId: sourceDocumentVersions.id,
+      versionNumber: sourceDocumentVersions.versionNumber,
+      originalFilename: sourceDocumentVersions.originalFilename,
+      sha256: sourceDocumentVersions.sha256,
+    })
+    .from(curriculumSourceLinks)
+    .innerJoin(
+      sourceDocumentVersions,
+      eq(curriculumSourceLinks.documentVersionId, sourceDocumentVersions.id),
+    )
+    .innerJoin(sourceDocuments, eq(sourceDocumentVersions.documentId, sourceDocuments.id))
+    .where(eq(curriculumSourceLinks.curriculumVersionId, versionId));
+
+  return linkRows;
 }
 
 type RejectionCategory =
@@ -891,7 +1004,12 @@ function collectApprovalBlockers(
  */
 export async function approveCurriculumVersion(
   db: Db,
-  input: { versionId: string; actorId: string; note?: string },
+  input: {
+    versionId: string;
+    actorId: string;
+    note?: string;
+    reReviewMarkers?: readonly DownstreamReReviewMarker[];
+  },
   hooks?: ConcurrencyHooks,
 ): Promise<CurriculumVersionSummary> {
   const subjectId = await assertVersionAccess(db, input.actorId, input.versionId);
@@ -1016,10 +1134,39 @@ export async function approveCurriculumVersion(
 
     if (hooks?.afterValidation) await hooks.afterValidation();
 
+    // Supersede any currently approved version for this subject BEFORE approving the new version
+    // so the DB single-approved-per-subject partial unique index is preserved atomically.
+    const previousApprovedRows = await tx
+      .select({
+        id: curriculumVersions.id,
+        versionNumber: curriculumVersions.versionNumber,
+        proposalJson: curriculumVersions.proposalJson,
+      })
+      .from(curriculumVersions)
+      .where(
+        and(
+          eq(curriculumVersions.subjectId, version.subjectId),
+          eq(curriculumVersions.status, "approved"),
+        ),
+      )
+      .for("update");
+    const previousApproved = previousApprovedRows[0] ?? null;
+    const previousApprovedId = previousApproved?.id ?? null;
+    if (previousApprovedId) {
+      await tx
+        .update(curriculumVersions)
+        .set({
+          status: "superseded",
+          updatedAt: sql`now()`,
+        })
+        .where(eq(curriculumVersions.id, previousApprovedId));
+    }
+
     const updatedRows = await tx
       .update(curriculumVersions)
       .set({
         status: "approved",
+        supersedesVersionId: previousApprovedId,
         approvedBy: input.actorId,
         approvedAt: sql`now()`,
         updatedAt: sql`now()`,
@@ -1040,6 +1187,71 @@ export async function approveCurriculumVersion(
       return reject("concurrent_modification", new CurriculumApprovalStaleError());
     }
 
+    // Atomic structural diff & downstream re-review flag persistence inside the SAME transaction.
+    // Any marker failure rolls back the entire approval + superseding transition.
+    let reReviewFlagsCreated = 0;
+    if (previousApproved) {
+      const parsedPrev = curriculumProposalSchema.safeParse(previousApproved.proposalJson);
+      const fromSources = await loadVersionSourceSnapshots(tx, previousApproved.id);
+      const toSources = await loadVersionSourceSnapshots(tx, updated.id);
+      const prevProposal: CurriculumProposal = parsedPrev.success
+        ? parsedPrev.data
+        : {
+            subjectId: version.subjectId,
+            modules: [],
+            sequences: [],
+            competencies: [],
+            evaluationCriteria: [],
+            conflicts: [],
+            unmappedLocations: [],
+            moduleOccurrences: [],
+            unassignedOccurrences: [],
+          };
+
+      const diff = diffCurriculumProposals(prevProposal, parsedSnapshot.data, {
+        fromSources,
+        toSources,
+      });
+
+      const markers = input.reReviewMarkers ?? createDefaultReReviewMarkers();
+      const transitionCtx = {
+        subjectId: version.subjectId,
+        fromVersionId: previousApproved.id,
+        fromVersionNumber: previousApproved.versionNumber,
+        toVersionId: updated.id,
+        toVersionNumber: updated.versionNumber,
+        actorId: input.actorId,
+        scopePolicy: "future_sessions_only" as const,
+        diff,
+      };
+
+      const collectedFlags = [];
+      for (const marker of markers) {
+        const markerFlags = await marker.collectFlags(tx, transitionCtx);
+        collectedFlags.push(...markerFlags);
+      }
+
+      if (collectedFlags.length > 0) {
+        const deduped = new Map(
+          collectedFlags.map((flag) => [`${flag.targetType}:${flag.targetKey}`, flag] as const),
+        );
+        const toInsert = Array.from(deduped.values()).map((flag) => ({
+          subjectId: version.subjectId,
+          fromVersionId: previousApproved.id,
+          toVersionId: updated.id,
+          scopePolicy: "future_sessions_only" as const,
+          targetType: flag.targetType,
+          targetId: flag.targetId,
+          targetKey: flag.targetKey,
+          changeSummary: flag.changeSummary,
+          diffDetails: flag.diffDetails,
+          status: "pending_re_review" as const,
+        }));
+        await tx.insert(curriculumReReviewFlags).values(toInsert);
+        reReviewFlagsCreated = toInsert.length;
+      }
+    }
+
     await tx.insert(auditEvents).values({
       actorId: input.actorId,
       action: "curriculum_approved",
@@ -1050,6 +1262,10 @@ export async function approveCurriculumVersion(
         versionNumber: version.versionNumber,
         revisionId: version.revisionId,
         sourceSetHash: version.sourceSetHash,
+        scopePolicy: "future_sessions_only",
+        ...(previousApprovedId
+          ? { supersedesVersionId: previousApprovedId, reReviewFlagsCreated }
+          : {}),
         ...(input.note ? { note: input.note } : {}),
       },
     });
@@ -1442,12 +1658,21 @@ export async function replaceSourceDocument(
           documentId: document.id,
           versionNumber,
           storageKey: input.storageKey,
+          originalFilename: input.originalFilename,
+          mimeType: input.mimeType,
+          sizeBytes: input.sizeBytes,
           sha256: input.sha256,
+          uploadedBy: input.requestedBy,
           extractionStatus: "pending",
         })
         .returning(),
       "nouvelle version du document",
     );
+
+    await tx
+      .update(sourceDocuments)
+      .set({ currentVersionId: version.id, updatedAt: sql`now()` })
+      .where(eq(sourceDocuments.id, document.id));
 
     await invalidateSubjectDrafts(tx, document.subjectId);
 
@@ -1468,4 +1693,289 @@ export async function replaceSourceDocument(
     });
     return toDocumentRecord(updatedDocument, version);
   });
+}
+
+/**
+ * Returns the complete immutable version history of an official source document (newest first),
+ * reading authoritative per-version metadata directly from source_document_versions.
+ */
+export async function listSourceDocumentVersions(
+  db: Db,
+  actorId: string,
+  sourceId: string,
+): Promise<SourceDocumentVersionHistoryResponse> {
+  await assertSourceAccess(db, actorId, sourceId);
+
+  const docRows = await db
+    .select({
+      id: sourceDocuments.id,
+      subjectId: sourceDocuments.subjectId,
+      category: sourceDocuments.category,
+      currentVersionId: sourceDocuments.currentVersionId,
+    })
+    .from(sourceDocuments)
+    .where(eq(sourceDocuments.id, sourceId));
+  const document = docRows[0];
+  if (!document) throw forbiddenError();
+
+  const versions = await db
+    .select()
+    .from(sourceDocumentVersions)
+    .where(eq(sourceDocumentVersions.documentId, sourceId))
+    .orderBy(desc(sourceDocumentVersions.versionNumber), desc(sourceDocumentVersions.createdAt));
+
+  const currentVersionId = document.currentVersionId ?? versions[0]?.id ?? null;
+
+  return {
+    documentId: document.id,
+    subjectId: document.subjectId,
+    category: document.category,
+    currentVersionId,
+    versions: versions.map((version) => ({
+      id: version.id,
+      documentId: version.documentId,
+      subjectId: document.subjectId,
+      category: document.category,
+      versionNumber: version.versionNumber,
+      originalFilename: version.originalFilename,
+      mimeType: version.mimeType,
+      sizeBytes: version.sizeBytes,
+      sha256: version.sha256,
+      parserVersion: version.parserVersion,
+      extractionStatus: version.extractionStatus,
+      extractedAt: version.extractedAt ? version.extractedAt.toISOString() : null,
+      uploadedBy: version.uploadedBy,
+      uploadedAt: version.createdAt.toISOString(),
+      isCurrent: version.id === currentVersionId,
+    })),
+  };
+}
+
+/**
+ * Read-only deterministic side-by-side comparison of two official curriculum versions
+ * belonging to the same subject. Never mutates historical records.
+ */
+export async function compareCurriculumVersions(
+  db: Db,
+  actorId: string,
+  input: { subjectId: string; fromVersionId: string; toVersionId: string },
+): Promise<CurriculumCompareResponse> {
+  if (input.fromVersionId === input.toVersionId) {
+    throw validationError([
+      {
+        field: "toVersionId",
+        message: "Sélectionnez deux versions de curriculum distinctes pour la comparaison.",
+      },
+    ]);
+  }
+  await assertVersionsInSubject(db, actorId, input.subjectId, [
+    input.fromVersionId,
+    input.toVersionId,
+  ]);
+
+  const rows = await db
+    .select()
+    .from(curriculumVersions)
+    .where(
+      and(
+        eq(curriculumVersions.subjectId, input.subjectId),
+        inArray(curriculumVersions.id, [input.fromVersionId, input.toVersionId]),
+      ),
+    );
+  const fromRow = rows.find((row) => row.id === input.fromVersionId);
+  const toRow = rows.find((row) => row.id === input.toVersionId);
+  if (!fromRow || !toRow) throw forbiddenError();
+
+  const parsedFrom = curriculumProposalSchema.safeParse(fromRow.proposalJson);
+  const parsedTo = curriculumProposalSchema.safeParse(toRow.proposalJson);
+  if (!parsedFrom.success || !parsedTo.success) {
+    throw conflictError(
+      "L'une des versions sélectionnées ne contient pas un instantané de curriculum exploitable.",
+    );
+  }
+
+  const [fromSources, toSources] = await Promise.all([
+    loadVersionSourceSnapshots(db, fromRow.id),
+    loadVersionSourceSnapshots(db, toRow.id),
+  ]);
+
+  const diff = diffCurriculumProposals(parsedFrom.data, parsedTo.data, {
+    fromSources,
+    toSources,
+  });
+
+  const toSummaryDto = (row: typeof curriculumVersions.$inferSelect) => ({
+    id: row.id,
+    subjectId: row.subjectId,
+    versionNumber: row.versionNumber,
+    status: toVersionStatus(row.status),
+    staleRevision: row.staleRevision,
+    supersedesVersionId: row.supersedesVersionId,
+    approvedBy: row.approvedBy,
+    approvedAt: row.approvedAt ? row.approvedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  });
+
+  return {
+    subjectId: input.subjectId,
+    fromVersion: toSummaryDto(fromRow),
+    toVersion: toSummaryDto(toRow),
+    diff,
+  };
+}
+
+/** Lists persisted re-review flags for a subject with version numbers resolved. */
+export async function listReReviewFlags(
+  db: Db,
+  actorId: string,
+  input: { subjectId: string; toVersionId?: string; status?: ReReviewFlagStatus },
+): Promise<CurriculumReReviewFlagDto[]> {
+  if (input.toVersionId) {
+    await assertVersionsInSubject(db, actorId, input.subjectId, [input.toVersionId]);
+  } else {
+    await assertSubjectAccess(db, actorId, input.subjectId);
+  }
+
+  const conditions = [eq(curriculumReReviewFlags.subjectId, input.subjectId)];
+  if (input.toVersionId) {
+    conditions.push(eq(curriculumReReviewFlags.toVersionId, input.toVersionId));
+  }
+  if (input.status) {
+    conditions.push(eq(curriculumReReviewFlags.status, input.status));
+  }
+
+  const [flags, versions] = await Promise.all([
+    db
+      .select()
+      .from(curriculumReReviewFlags)
+      .where(and(...conditions))
+      .orderBy(desc(curriculumReReviewFlags.createdAt), asc(curriculumReReviewFlags.targetKey)),
+    db
+      .select({ id: curriculumVersions.id, versionNumber: curriculumVersions.versionNumber })
+      .from(curriculumVersions)
+      .where(eq(curriculumVersions.subjectId, input.subjectId)),
+  ]);
+
+  const versionNumberById = new Map(versions.map((v) => [v.id, v.versionNumber] as const));
+
+  return flags.map((flag) => ({
+    id: flag.id,
+    subjectId: flag.subjectId,
+    fromVersionId: flag.fromVersionId,
+    fromVersionNumber: versionNumberById.get(flag.fromVersionId) ?? 1,
+    toVersionId: flag.toVersionId,
+    toVersionNumber: versionNumberById.get(flag.toVersionId) ?? 1,
+    scopePolicy: flag.scopePolicy,
+    targetType: flag.targetType,
+    targetId: flag.targetId,
+    targetKey: flag.targetKey,
+    changeSummary: flag.changeSummary,
+    diffDetails: flag.diffDetails,
+    status: flag.status,
+    resolutionTrigger: flag.resolutionTrigger,
+    resolutionRefId: flag.resolutionRefId,
+    resolvedBy: flag.resolvedBy,
+    resolvedAt: flag.resolvedAt ? flag.resolvedAt.toISOString() : null,
+    resolutionNote: flag.resolutionNote,
+    createdAt: flag.createdAt.toISOString(),
+  }));
+}
+
+/**
+ * Resolves a structural future-session re-review flag (module, sequence, or séance) with a
+ * documented Formateur acknowledgement. Refuses amendment flags (which can only resolve via
+ * explicit compatibility confirmation or a superseding approved amendment).
+ */
+export async function resolveStructuralReReviewFlag(
+  db: Db,
+  input: { flagId: string; actorId: string; resolutionNote: string },
+): Promise<CurriculumReReviewFlagDto> {
+  const { subjectId } = await assertReReviewFlagAccess(db, input.actorId, input.flagId);
+
+  const resolved = await db.transaction(async (tx) => {
+    await lockSubjectForUpdate(tx, subjectId, input.actorId);
+
+    const rows = await tx
+      .select()
+      .from(curriculumReReviewFlags)
+      .where(eq(curriculumReReviewFlags.id, input.flagId))
+      .for("update");
+    const flag = rows[0];
+    if (!flag) throw forbiddenError();
+
+    if (flag.targetType === "amendment") {
+      throw conflictError(
+        "Un signalement d'amendement ne peut être résolu que par une confirmation explicite de compatibilité ou une nouvelle version approuvée de l'amendement.",
+      );
+    }
+    if (flag.status !== "pending_re_review") {
+      throw conflictError("Ce signalement de révision est déjà résolu et immuable.");
+    }
+
+    const updated = requireFirst(
+      await tx
+        .update(curriculumReReviewFlags)
+        .set({
+          status: "resolved",
+          resolutionTrigger: "structural_acknowledged",
+          resolvedBy: input.actorId,
+          resolvedAt: sql`now()`,
+          resolutionNote: input.resolutionNote,
+        })
+        .where(
+          and(
+            eq(curriculumReReviewFlags.id, flag.id),
+            eq(curriculumReReviewFlags.status, "pending_re_review"),
+          ),
+        )
+        .returning(),
+      "résolution du signalement de révision",
+    );
+
+    await tx.insert(auditEvents).values({
+      actorId: input.actorId,
+      action: "re_review_flag_resolved",
+      targetType: "curriculum_re_review_flag",
+      targetId: updated.id,
+      metadata: {
+        subjectId,
+        fromVersionId: updated.fromVersionId,
+        toVersionId: updated.toVersionId,
+        targetType: updated.targetType,
+        targetKey: updated.targetKey,
+        resolutionTrigger: "structural_acknowledged",
+        resolutionNote: input.resolutionNote,
+      },
+    });
+
+    return updated;
+  });
+
+  const versionRows = await db
+    .select({ id: curriculumVersions.id, versionNumber: curriculumVersions.versionNumber })
+    .from(curriculumVersions)
+    .where(inArray(curriculumVersions.id, [resolved.fromVersionId, resolved.toVersionId]));
+  const versionNumberById = new Map(versionRows.map((v) => [v.id, v.versionNumber] as const));
+
+  return {
+    id: resolved.id,
+    subjectId: resolved.subjectId,
+    fromVersionId: resolved.fromVersionId,
+    fromVersionNumber: versionNumberById.get(resolved.fromVersionId) ?? 1,
+    toVersionId: resolved.toVersionId,
+    toVersionNumber: versionNumberById.get(resolved.toVersionId) ?? 1,
+    scopePolicy: resolved.scopePolicy,
+    targetType: resolved.targetType,
+    targetId: resolved.targetId,
+    targetKey: resolved.targetKey,
+    changeSummary: resolved.changeSummary,
+    diffDetails: resolved.diffDetails,
+    status: resolved.status,
+    resolutionTrigger: resolved.resolutionTrigger,
+    resolutionRefId: resolved.resolutionRefId,
+    resolvedBy: resolved.resolvedBy,
+    resolvedAt: resolved.resolvedAt ? resolved.resolvedAt.toISOString() : null,
+    resolutionNote: resolved.resolutionNote,
+    createdAt: resolved.createdAt.toISOString(),
+  };
 }

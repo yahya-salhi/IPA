@@ -1,9 +1,17 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { curriculumIssues, curriculumVersions, sourceDocuments, subjects } from "../db/schema.js";
+import {
+  amendmentVersionCompatibilities,
+  curriculumIssues,
+  curriculumReReviewFlags,
+  curriculumVersions,
+  instructorAmendments,
+  sourceDocuments,
+  subjects,
+} from "../db/schema.js";
 import { forbiddenError } from "../http/errors.js";
 
-export type DbExecutor = Pick<Db, "select">;
+export type DbExecutor = Pick<Db, "select" | "selectDistinct">;
 
 /**
  * Minimal explicit pilot policy (approved 2026-11-18): a Formateur may access
@@ -103,4 +111,81 @@ export async function assertSourceAccess(
   const row = rows[0];
   if (!row || row.createdBy !== actorId) throw forbiddenError();
   return row.subjectId;
+}
+
+export async function assertVersionsInSubject(
+  db: DbExecutor,
+  actorId: string,
+  subjectId: string,
+  versionIds: readonly string[],
+): Promise<void> {
+  await assertSubjectAccess(db, actorId, subjectId);
+  const uniqueIds = Array.from(new Set(versionIds));
+  if (uniqueIds.length === 0) return;
+
+  const rows = await db
+    .select({ id: curriculumVersions.id })
+    .from(curriculumVersions)
+    .where(
+      and(eq(curriculumVersions.subjectId, subjectId), inArray(curriculumVersions.id, uniqueIds)),
+    );
+  if (rows.length !== uniqueIds.length) {
+    throw forbiddenError();
+  }
+}
+
+export async function assertAmendmentAccess(
+  db: DbExecutor,
+  actorId: string,
+  amendmentId: string,
+): Promise<{ subjectId: string; amendmentGroupId: string }> {
+  const rows = await db
+    .select({
+      subjectId: instructorAmendments.subjectId,
+      amendmentGroupId: instructorAmendments.amendmentGroupId,
+      createdBy: subjects.createdBy,
+    })
+    .from(instructorAmendments)
+    .innerJoin(subjects, eq(instructorAmendments.subjectId, subjects.id))
+    .where(eq(instructorAmendments.id, amendmentId));
+  const row = rows[0];
+  if (!row || row.createdBy !== actorId) throw forbiddenError();
+  return { subjectId: row.subjectId, amendmentGroupId: row.amendmentGroupId };
+}
+
+export async function assertCompatibilityAccess(
+  db: DbExecutor,
+  actorId: string,
+  compatibilityId: string,
+): Promise<{ subjectId: string; amendmentId: string }> {
+  const rows = await db
+    .select({
+      subjectId: amendmentVersionCompatibilities.subjectId,
+      amendmentId: amendmentVersionCompatibilities.amendmentId,
+      createdBy: subjects.createdBy,
+    })
+    .from(amendmentVersionCompatibilities)
+    .innerJoin(subjects, eq(amendmentVersionCompatibilities.subjectId, subjects.id))
+    .where(eq(amendmentVersionCompatibilities.id, compatibilityId));
+  const row = rows[0];
+  if (!row || row.createdBy !== actorId) throw forbiddenError();
+  return { subjectId: row.subjectId, amendmentId: row.amendmentId };
+}
+
+export async function assertReReviewFlagAccess(
+  db: DbExecutor,
+  actorId: string,
+  flagId: string,
+): Promise<{ subjectId: string }> {
+  const rows = await db
+    .select({
+      subjectId: curriculumReReviewFlags.subjectId,
+      createdBy: subjects.createdBy,
+    })
+    .from(curriculumReReviewFlags)
+    .innerJoin(subjects, eq(curriculumReReviewFlags.subjectId, subjects.id))
+    .where(eq(curriculumReReviewFlags.id, flagId));
+  const row = rows[0];
+  if (!row || row.createdBy !== actorId) throw forbiddenError();
+  return { subjectId: row.subjectId };
 }

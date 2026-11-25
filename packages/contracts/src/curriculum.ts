@@ -200,11 +200,14 @@ export const curriculumVersionStatusSchema = z.enum(CURRICULUM_VERSION_STATUSES)
 export type CurriculumVersionStatus = z.infer<typeof curriculumVersionStatusSchema>;
 
 export const curriculumVersionMetadataSchema = z.object({
+  subjectId: z.uuid().optional(),
   versionNumber: z.number().int().positive(),
   status: curriculumVersionStatusSchema,
   staleRevision: z.boolean(),
+  supersedesVersionId: z.uuid().nullable().optional(),
   approvedBy: z.uuid().nullable(),
   approvedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime().optional(),
 });
 export type CurriculumVersionMetadata = z.infer<typeof curriculumVersionMetadataSchema>;
 
@@ -221,6 +224,168 @@ export const curriculumVersionListResponseSchema = z.object({
 export const sourceDocumentListResponseSchema = z.object({
   documents: z.array(sourceDocumentSchema),
 });
+
+export const SOURCE_EXTRACTION_STATUSES = ["pending", "extracted", "flagged", "failed"] as const;
+export const sourceExtractionStatusSchema = z.enum(SOURCE_EXTRACTION_STATUSES);
+export type SourceExtractionStatus = z.infer<typeof sourceExtractionStatusSchema>;
+
+export const sourceDocumentVersionSchema = z.object({
+  id: z.uuid(),
+  documentId: z.uuid(),
+  subjectId: z.uuid(),
+  category: sourceCategorySchema,
+  versionNumber: z.number().int().positive(),
+  originalFilename: z.string().min(1).nullable(),
+  mimeType: z.string().min(1).nullable(),
+  sizeBytes: z.number().int().positive().nullable(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i, "L'empreinte SHA-256 est invalide.")
+    .nullable(),
+  parserVersion: z.string().nullable(),
+  extractionStatus: sourceExtractionStatusSchema,
+  extractedAt: z.iso.datetime().nullable(),
+  uploadedBy: z.uuid().nullable(),
+  uploadedAt: z.iso.datetime(),
+  isCurrent: z.boolean(),
+});
+export type SourceDocumentVersionDto = z.infer<typeof sourceDocumentVersionSchema>;
+
+export const sourceDocumentVersionHistoryResponseSchema = z.object({
+  documentId: z.uuid(),
+  subjectId: z.uuid(),
+  category: sourceCategorySchema,
+  currentVersionId: z.uuid().nullable(),
+  versions: z.array(sourceDocumentVersionSchema),
+});
+export type SourceDocumentVersionHistoryResponse = z.infer<
+  typeof sourceDocumentVersionHistoryResponseSchema
+>;
+
+export const DIFF_CHANGE_KINDS = ["added", "removed", "modified", "unchanged"] as const;
+export const diffChangeKindSchema = z.enum(DIFF_CHANGE_KINDS);
+export type DiffChangeKind = z.infer<typeof diffChangeKindSchema>;
+
+export const fieldDiffSchema = z.object({
+  field: z.string().min(1),
+  before: z.unknown().nullable(),
+  after: z.unknown().nullable(),
+});
+export type FieldDiff = z.infer<typeof fieldDiffSchema>;
+
+export const structuralDiffItemSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  parentKey: z.string().min(1).nullable(),
+  changeKind: diffChangeKindSchema,
+  changedFields: z.array(fieldDiffSchema),
+});
+export type StructuralDiffItem = z.infer<typeof structuralDiffItemSchema>;
+
+export const sourceVersionDiffSnapshotSchema = z.object({
+  versionId: z.uuid(),
+  versionNumber: z.number().int().positive(),
+  originalFilename: z.string().nullable(),
+  sha256: z.string().nullable(),
+});
+export type SourceVersionDiffSnapshot = z.infer<typeof sourceVersionDiffSnapshotSchema>;
+
+export const sourceVersionDiffItemSchema = z.object({
+  documentId: z.uuid(),
+  category: sourceCategorySchema,
+  changeKind: diffChangeKindSchema,
+  fromVersion: sourceVersionDiffSnapshotSchema.nullable(),
+  toVersion: sourceVersionDiffSnapshotSchema.nullable(),
+});
+export type SourceVersionDiffItem = z.infer<typeof sourceVersionDiffItemSchema>;
+
+export const curriculumVersionDiffSchema = z.object({
+  officialTotalHours: z.object({
+    changeKind: diffChangeKindSchema,
+    before: z.number().nullable(),
+    after: z.number().nullable(),
+  }),
+  modules: z.array(structuralDiffItemSchema),
+  sequences: z.array(structuralDiffItemSchema),
+  seances: z.array(structuralDiffItemSchema),
+  competencies: z.array(structuralDiffItemSchema),
+  evaluationCriteria: z.array(structuralDiffItemSchema),
+  sourceVersions: z.array(sourceVersionDiffItemSchema),
+  summary: z.object({
+    addedCount: z.number().int().nonnegative(),
+    removedCount: z.number().int().nonnegative(),
+    modifiedCount: z.number().int().nonnegative(),
+    unchangedCount: z.number().int().nonnegative(),
+  }),
+});
+export type CurriculumVersionDiff = z.infer<typeof curriculumVersionDiffSchema>;
+
+export const curriculumCompareResponseSchema = z.object({
+  subjectId: z.uuid(),
+  fromVersion: curriculumVersionSummarySchema,
+  toVersion: curriculumVersionSummarySchema,
+  diff: curriculumVersionDiffSchema,
+});
+export type CurriculumCompareResponse = z.infer<typeof curriculumCompareResponseSchema>;
+
+/** Real Ticket 05 re-review targets only; Tickets 08–12 add their own targets when built. */
+export const RE_REVIEW_TARGET_TYPES = ["module", "sequence", "seance", "amendment"] as const;
+export const reReviewTargetTypeSchema = z.enum(RE_REVIEW_TARGET_TYPES);
+export type ReReviewTargetType = z.infer<typeof reReviewTargetTypeSchema>;
+
+export const RE_REVIEW_FLAG_STATUSES = ["pending_re_review", "resolved"] as const;
+export const reReviewFlagStatusSchema = z.enum(RE_REVIEW_FLAG_STATUSES);
+export type ReReviewFlagStatus = z.infer<typeof reReviewFlagStatusSchema>;
+
+export const RE_REVIEW_RESOLUTION_TRIGGERS = [
+  "structural_acknowledged",
+  "compatibility_confirmed",
+  "superseded_by_amendment",
+] as const;
+export const reReviewResolutionTriggerSchema = z.enum(RE_REVIEW_RESOLUTION_TRIGGERS);
+export type ReReviewResolutionTrigger = z.infer<typeof reReviewResolutionTriggerSchema>;
+
+export const curriculumReReviewFlagSchema = z.object({
+  id: z.uuid(),
+  subjectId: z.uuid(),
+  fromVersionId: z.uuid(),
+  fromVersionNumber: z.number().int().positive(),
+  toVersionId: z.uuid(),
+  toVersionNumber: z.number().int().positive(),
+  scopePolicy: z.literal("future_sessions_only"),
+  targetType: reReviewTargetTypeSchema,
+  targetId: z.uuid().nullable(),
+  targetKey: z.string().min(1),
+  changeSummary: z.string().min(1),
+  diffDetails: z.record(z.string(), z.unknown()),
+  status: reReviewFlagStatusSchema,
+  resolutionTrigger: reReviewResolutionTriggerSchema.nullable(),
+  resolutionRefId: z.uuid().nullable(),
+  resolvedBy: z.uuid().nullable(),
+  resolvedAt: z.iso.datetime().nullable(),
+  resolutionNote: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+});
+export type CurriculumReReviewFlagDto = z.infer<typeof curriculumReReviewFlagSchema>;
+
+export const reReviewFlagListResponseSchema = z.object({
+  flags: z.array(curriculumReReviewFlagSchema),
+});
+export type ReReviewFlagListResponse = z.infer<typeof reReviewFlagListResponseSchema>;
+
+export const resolveReReviewFlagRequestSchema = z.strictObject({
+  resolutionNote: z
+    .string()
+    .trim()
+    .min(1, "Une justification de révision est obligatoire.")
+    .max(2000, "La justification ne peut pas dépasser 2 000 caractères."),
+});
+export type ResolveReReviewFlagRequest = z.infer<typeof resolveReReviewFlagRequestSchema>;
+
+export const resolveReReviewFlagResponseSchema = z.object({
+  flag: curriculumReReviewFlagSchema,
+});
+export type ResolveReReviewFlagResponse = z.infer<typeof resolveReReviewFlagResponseSchema>;
 
 export const appliedCorrectionSchema = z.object({
   fieldPath: z.string().min(1),
