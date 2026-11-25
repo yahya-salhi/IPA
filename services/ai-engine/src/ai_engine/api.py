@@ -107,6 +107,17 @@ def create_app(
                 },
             )
 
+        if body.mock_scenario is not None and (
+            current_settings.ai_environment == "production" or not current_provider.is_mock
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "MOCK_SCENARIO_FORBIDDEN",
+                    "message": "Le paramètre mock_scenario est interdit hors fournisseur simulé non-production.",
+                },
+            )
+
         if not current_provider.is_mock:
             p_health = await current_provider.health_check()
             if not p_health.healthy:

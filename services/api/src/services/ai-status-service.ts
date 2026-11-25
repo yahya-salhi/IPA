@@ -120,7 +120,7 @@ export async function assertAiAvailable(deps: {
   env: ApiEnv;
   db: Db;
   aiEngineClient: AiEngineClient;
-}): Promise<{ effectiveEnabled: true }> {
+}): Promise<{ effectiveEnabled: true; isMockProvider: boolean }> {
   const [runtime, engineHealth] = await Promise.all([
     readRuntimeToggle(deps.db),
     deps.aiEngineClient.getHealth(),
@@ -139,7 +139,10 @@ export async function assertAiAvailable(deps: {
       disableReasons.map((reason) => ({ field: "killSwitch", message: reason })),
     );
   }
-  return { effectiveEnabled: true };
+  return {
+    effectiveEnabled: true,
+    isMockProvider: engineHealth.providerHealth.isMock === true,
+  };
 }
 
 export async function updateAiRuntimeToggle(

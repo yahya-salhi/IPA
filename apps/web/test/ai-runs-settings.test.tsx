@@ -354,4 +354,157 @@ describe("Ticket 06 — AiRunsPage & SettingsPage", () => {
     ).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Réactiver l'IA/ })).toBeInTheDocument();
   });
+
+  it("displays mixed-citation needs_review runs with 1 verified, 1 rejected citation + reason, and no retry button", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/ai/status")) {
+        return jsonResponse({
+          killSwitch: {
+            effectiveEnabled: true,
+            envApiEnabled: true,
+            envEngineEnabled: true,
+            runtimeEnabled: true,
+            disableReasons: [],
+            canToggleRuntime: true,
+            runtimeUpdatedBy: null,
+            runtimeUpdatedAt: null,
+            runtimeReason: null,
+          },
+          providerHealth: {
+            status: "healthy",
+            provider: "mock",
+            model: "mock-deterministic-v1",
+            isMock: true,
+            checkedAt: NOW,
+            detail: "Mock",
+          },
+          queueHealth: { redisStatus: "healthy", pendingOutboxCount: 0 },
+        });
+      }
+      if (url.startsWith("/api/subjects")) {
+        return jsonResponse({ subjects: [], total: 0 });
+      }
+      if (url.startsWith("/api/ai/runs") && !url.includes(RUN_ID)) {
+        return jsonResponse({
+          runs: [
+            {
+              id: RUN_ID,
+              workflow: "source_grounding_check",
+              subjectId: SUBJECT_ID,
+              subjectCode: "M17",
+              subjectName: "Maintenance",
+              curriculumVersionId: null,
+              requestedBy: USER_ID,
+              status: "needs_review",
+              retryEpoch: 1,
+              attemptNumber: 1,
+              maxAttempts: 3,
+              provider: "mock",
+              model: "mock-deterministic-v1",
+              runtimeVersion: "mock-1.0",
+              isMock: true,
+              promptVersion: "source_grounding_check.v1",
+              schemaVersion: "1.0",
+              warningsCount: 1,
+              verifiedSourcesCount: 1,
+              rejectedCitationsCount: 1,
+              errorCode: null,
+              errorMessage: null,
+              startedAt: NOW,
+              completedAt: NOW,
+              createdAt: NOW,
+              updatedAt: NOW,
+            },
+          ],
+          total: 1,
+          limit: 20,
+          offset: 0,
+          hasActiveRuns: false,
+        });
+      }
+      if (url.endsWith(`/api/ai/runs/${RUN_ID}`)) {
+        return jsonResponse({
+          id: RUN_ID,
+          workflow: "source_grounding_check",
+          subjectId: SUBJECT_ID,
+          subjectCode: "M17",
+          subjectName: "Maintenance",
+          curriculumVersionId: null,
+          requestedBy: USER_ID,
+          status: "needs_review",
+          retryEpoch: 1,
+          attemptNumber: 1,
+          maxAttempts: 3,
+          provider: "mock",
+          model: "mock-deterministic-v1",
+          runtimeVersion: "mock-1.0",
+          isMock: true,
+          promptVersion: "source_grounding_check.v1",
+          schemaVersion: "1.0",
+          warningsCount: 1,
+          verifiedSourcesCount: 1,
+          rejectedCitationsCount: 1,
+          errorCode: null,
+          errorMessage: null,
+          startedAt: NOW,
+          completedAt: NOW,
+          createdAt: NOW,
+          updatedAt: NOW,
+          authorizedContext: { subjectId: SUBJECT_ID, authorizedSourceVersionIds: [VER_ID] },
+          inputRefs: { sourceDocumentVersionIds: [VER_ID], mockScenario: "mixed_citations" },
+          warnings: [
+            {
+              code: "UNVERIFIED_SOURCE_REFERENCE_REJECTED",
+              message: "1 citation(s) proposée(s) rejetée(s).",
+              requiresInstructorReview: true,
+            },
+          ],
+          verifiedSources: [
+            {
+              id: "66666666-6666-4666-8666-666666666666",
+              retryEpoch: 1,
+              documentVersionId: VER_ID,
+              documentId: DOC_ID,
+              originalFilename: "pdm-m17.pdf",
+              versionNumber: 1,
+              chunkId: null,
+              pageNumber: 1,
+              section: null,
+              claim: "Vérification d'ancrage diagnostique sur la source PDF sélectionnée.",
+              verificationScope: "identity_and_scope_only",
+              createdAt: NOW,
+            },
+          ],
+          historicalSources: [],
+          rejectedCitations: [
+            {
+              retryEpoch: 1,
+              documentVersionId: "00000000-0000-4000-8000-000000000000",
+              pageNumber: 1,
+              section: null,
+              claim: "Citation fabriquée vers une version de document inexistante.",
+              reason: "SOURCE_NOT_FOUND",
+              detail: "La version de document source référencée n'existe pas en base.",
+            },
+          ],
+          outputs: [],
+          historicalOutputs: [],
+          checkpoints: [],
+          events: [],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderWithProviders(<AiRunsPage />);
+    await user.click(await screen.findByRole("button", { name: "Inspecter" }));
+
+    expect(await screen.findByText("Citations vérifiées (1)")).toBeInTheDocument();
+    expect(await screen.findByText("Citations rejetées / non vérifiées (1)")).toBeInTheDocument();
+    expect(await screen.findByText("Source introuvable en base")).toBeInTheDocument();
+    expect(await screen.findByText(/UNVERIFIED_SOURCE_REFERENCE_REJECTED/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Réessayer/ })).not.toBeInTheDocument();
+  });
 });

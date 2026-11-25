@@ -693,6 +693,67 @@ describe("Ticket 06 — AI Run Infrastructure, Outbox, Idempotency, Citations & 
       true,
     );
     expect(detail.events.filter((e) => e.event === "citation_rejected")).toHaveLength(3);
+
+    // Terminal immutability: needs_review cannot transition in DB and cannot be retried via API
+    let needsReviewErr: unknown;
+    try {
+      await db
+        .update(aiRuns)
+        .set({ status: "succeeded" })
+        .where(eq(aiRuns.id, created.runId));
+    } catch (err) {
+      needsReviewErr = err;
+    }
+    const needsReviewCause =
+      (needsReviewErr as { cause?: { message?: string }; message?: string })?.cause?.message ??
+      (needsReviewErr as { message?: string })?.message ??
+      "";
+    expect(needsReviewCause).toMatch(/terminal state/i);
+
+    const retryNeedsReview = await request(app)
+      .post(`/api/ai/runs/${created.runId}/retry`)
+      .set("Cookie", formateurACookie);
+    expect(retryNeedsReview.status).toBe(409);
+
+    // Non-mock (production/ollama) provider strictly rejects mockScenario at the API boundary
+    const nonMockEngine: AiEngineClient = {
+      async getHealth() {
+        return {
+          reachable: true,
+          aiEngineEnabled: true,
+          providerHealth: {
+            status: "healthy",
+            provider: "ollama",
+            model: "local-benchmarked",
+            isMock: false,
+            runtimeVersion: null,
+            detail: "OK",
+          },
+        };
+      },
+      executeWorkflow: (input) => defaultStream(input),
+    };
+    const prodApp = createApp({
+      env,
+      db,
+      logger,
+      parser: stubParser,
+      aiQueue: queue,
+      aiEngineClient: nonMockEngine,
+    });
+    const rejectedMockScenario = await request(prodApp)
+      .post("/api/ai/runs")
+      .set("Cookie", formateurACookie)
+      .send({
+        workflow: "source_grounding_check",
+        subjectId: subjectAId,
+        sourceDocumentVersionIds: [pdfSourceVersionAId],
+        mockScenario: "mixed_citations",
+      });
+    expect(rejectedMockScenario.status).toBe(400);
+    expect((rejectedMockScenario.body as { error: { code: string } }).error.code).toBe(
+      "VALIDATION_FAILED",
+    );
   });
 
   it("resumes from durably committed checkpoints on retry, enforces lease fencing against stale workers, and creates retry_epoch+1 on manual retry", async () => {

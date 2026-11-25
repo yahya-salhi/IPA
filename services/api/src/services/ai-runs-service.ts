@@ -62,7 +62,18 @@ export async function createAiRun(
   await assertSubjectAccess(deps.db, input.actorId, input.body.subjectId);
 
   // 2. Two-layer Kill Switch enforcement (API + Engine + DB runtime toggle).
-  await assertAiAvailable(deps);
+  const availability = await assertAiAvailable(deps);
+
+  // Guard: mockScenario is strictly forbidden outside non-production MockProvider.
+  if (input.body.mockScenario !== undefined && !availability.isMockProvider) {
+    throw validationError([
+      {
+        field: "mockScenario",
+        message:
+          "Le paramètre mockScenario est réservé au fournisseur simulé hors production.",
+      },
+    ]);
+  }
 
   const normalizedIdempotencyKey = input.idempotencyKey?.trim() || null;
 

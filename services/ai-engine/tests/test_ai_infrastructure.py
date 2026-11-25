@@ -483,6 +483,34 @@ async def test_api_enabled_engine_streams_ndjson_and_reports_unhealthy_ollama() 
             assert h_body["provider_health"]["status"] == "unhealthy"
             assert h_body["provider_health"]["is_mock"] is False
 
-            exec_res = await client.post("/workflows/execute", json=_make_request().model_dump())
+            exec_res = await client.post(
+                "/workflows/execute",
+                json=_make_request(mock_scenario=None).model_dump(),
+            )
             assert exec_res.status_code == 503
             assert exec_res.json()["detail"]["code"] == "AI_PROVIDER_UNAVAILABLE"
+
+            # Production / non-mock provider strictly rejects mock_scenario
+            forbidden_mock = await client.post(
+                "/workflows/execute",
+                json=_make_request(mock_scenario="mixed_citations").model_dump(),
+            )
+            assert forbidden_mock.status_code == 400
+            assert forbidden_mock.json()["detail"]["code"] == "MOCK_SCENARIO_FORBIDDEN"
+
+
+async def test_mock_provider_mixed_citations_returns_one_valid_and_one_invalid() -> None:
+    provider = MockProvider()
+    frames = [
+        json.loads(line)
+        async for line in stream_source_grounding_check(
+            _make_request(mock_scenario="mixed_citations"),
+            provider,
+        )
+    ]
+    result = frames[-1]["payload"]
+    assert result["metadata"]["is_mock"] is True
+    assert len(result["sources"]) == 2
+    assert result["sources"][0]["document_version_id"] == DOC_VERSION_ID
+    assert result["sources"][0]["page_number"] == 1
+    assert result["sources"][1]["document_version_id"] == "00000000-0000-4000-8000-000000000000"
