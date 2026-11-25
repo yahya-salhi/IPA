@@ -59,6 +59,7 @@ services:
       start_period: 10s
 
   api:
+    image: ipa-api:latest
     build:
       context: .
       dockerfile: services/api/Dockerfile
@@ -100,9 +101,7 @@ services:
       start_period: 30s
 
   worker:
-    build:
-      context: .
-      dockerfile: services/api/Dockerfile
+    image: ipa-api:latest
     command: ["node", "services/api/dist/src/worker.js"]
     restart: unless-stopped
     depends_on:
