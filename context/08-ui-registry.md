@@ -187,6 +187,23 @@ The mockups are **layout & structure references only**. Colors, typography, stat
 - **Inputs & tokens:** `bg-surface` throughout (zero `bg-white`), `tabular-nums` on hours, `role="alert"` on root/load error banners.
 - **Validation:** contracts `subjectCreateInputSchema` client-side (`zodResolver`); server `VALIDATION_FAILED` details mapped back to fields (`body` and unknown fields → root alert banner).
 
+### AiRunsPage, DiagnosticRunPanel, AiRunDetailDrawer & AiStatusBadges — Operational AI Runs & Provenance
+
+- **Files:** `apps/web/src/features/ai-runs/AiRunsPage.tsx`, `DiagnosticRunPanel.tsx`, `AiRunDetailDrawer.tsx`, `AiStatusBadges.tsx`, `ai-runs-api.ts`, `ai-runs-keys.ts` (added 2026-11-25 for Ticket 06)
+- **Role:** Formateur operational AI Runs / Review Queue workspace at `/formateur/ai-runs` with active-only TanStack Query v5 polling (`refetchInterval: hasActiveRuns ? 2000 : false`), status filtering & pagination, a clearly labelled `source_grounding_check` diagnostic trigger, and a full provenance/citation/checkpoint inspection drawer.
+- **Header & separate status badges (`AiStatusBadges.tsx`):** breadcrumb `Accueil › Exécutions IA`, structured header (`border-b border-border pb-4`) separating `<KillSwitchBadge />` (`primary-cobalt-light` active / `status-red-*` disabled) from `<ProviderHealthBadge />` (neutral operational / `status-red-*` unavailable / muted stopped) and `<MockProvenanceBadge />` (`rounded-sm border border-status-yellow-border bg-status-yellow-light font-mono text-[11px]` — `[Simulation Mock — non issu d'un modèle réel]`), plus secondary link to `/formateur/settings`.
+- **KPI cards & status tabs:** 4-column `rounded-lg border border-border bg-surface p-4 shadow-xs` KPI cards with `tabular-nums` counters + `role="tablist"` filter buttons matching Curriculum Studio / `SubjectListPage` active (`border-primary-cobalt bg-primary-cobalt text-white`) vs inactive (`border-border bg-surface text-text-secondary`) classes.
+- **DiagnosticRunPanel:** `rounded-lg border border-border bg-surface p-5 shadow-xs`, cobalt `FlaskConical` icon tile, explicit copy identifying `source_grounding_check` as an operational infrastructure test (not lesson generation), Formateur-owned subject selector + persisted source-version checkboxes, cobalt submit CTA, `role="status"` HTTP 202 queued notice, and `role="alert"` error/disabled banners.
+- **AiRunDetailDrawer:** `rounded-lg border border-border bg-surface p-5 shadow-xs space-y-5`; provenance grid (`bg-surface-secondary/40`), `status-red-light/70` failure box with cobalt `Réessayer (époque N+1)` CTA only on `failed` runs, split cards separating verified citations (`ai_run_sources`, explicitly labelled *identité & périmètre uniquement — sans preuve sémantique*) from audited rejected/unverified citations (`status-yellow-*`), plus durable checkpoint list and epoch-tagged event timeline.
+
+### SettingsPage — Two-Layer AI Kill Switch & Provider Health
+
+- **File:** `apps/web/src/features/settings/SettingsPage.tsx` (added 2026-11-25 for Ticket 06)
+- **Role:** Operational Formateur settings workspace at `/formateur/settings` hosting the two-layer AI Kill Switch, a strictly separate read-only Provider Health card, and honest future-ticket placeholders (Equipment Inventory, Support Thresholds, Retention) with zero simulated controls.
+- **12-column grid (`grid-cols-1 gap-6 lg:grid-cols-12`):**
+  - *Activation IA card (`lg:col-span-7`):* `rounded-lg border border-border bg-surface p-5 shadow-xs`, cobalt `Power` icon tile, read-only env hard-gate box (`API serveur` + `Moteur IA Python`), active disablement reasons box (`status-yellow-*`), and PostgreSQL-persisted Formateur runtime toggle with optional audited reason input (`status-red-*` outline button to disable, cobalt CTA to re-enable) plus explicit notice that `/parse` remains unaffected.
+  - *Santé du fournisseur IA card (`lg:col-span-5`):* read-only card with neutral `Server` icon tile, `<ProviderHealthBadge />`, conditional `<MockProvenanceBadge />`, key-value list (`bg-surface-secondary/40`) for provider, active model, Redis status, and pending outbox count.
+
 ### StubPage — placeholder for later tickets
 
 - **File:** `apps/web/src/layout/StubPage.tsx` (built in `c5f24cd`, re-laid out 2026-11-13 to the shared page grammar)

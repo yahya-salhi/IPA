@@ -419,6 +419,7 @@ To ensure operational security and pedagogical privacy on the local pilot, the p
 | `delivery_recorded` | Session deliveries, attendance and observations updated |
 | `evidence_recorded` | Competency evidence added or reviewed |
 | `ai_run_lifecycle` | AI runs start, complete, fail, or are retried |
+| `ai_kill_switch_updated` | Formateur toggles the PostgreSQL runtime AI Kill Switch (actor, before/after, optional reason) |
 | `data_deleted` | Retention/early deletion executes (actor, scope, outcome) |
 
 Logs never contain passwords, secrets, full sensitive learner records, or unnecessary conversation content (spec §14.2).

@@ -4,12 +4,20 @@
 
 **Blocked by:** 02 — Hardware gate and local model selection; 03 — Local foundation: sign-in, subject creation, operable deployment.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The provider adapter implements the four operations against the selected local model; workflow logic contains no provider-specific payload formats.
-- [ ] A run is created via API (202 + run ID), executed asynchronously with checkpoints, bounded retries and timeouts; a retry never creates duplicate artefacts.
-- [ ] Run records persist workflow, requested_by, authorized context IDs, provider, model, prompt_version, schema_version, start/end timestamps, status, warnings and error details.
-- [ ] Source references attached to a run resolve to stored source documents/versions; no fabricated citations.
-- [ ] The AI Runs/Review Queue view lists runs, status, warnings and failures for the Formateur.
-- [ ] Toggling AI off leaves authentication, curriculum, planning and delivery workflows operational.
-- [ ] Contract tests run against a deterministic mocked provider; no live model is required for these tests.
+- [x] The provider adapter implements the four operations against the selected local model; workflow logic contains no provider-specific payload formats.
+- [x] A run is created via API (202 + run ID), executed asynchronously with checkpoints, bounded retries and timeouts; a retry never creates duplicate artefacts.
+- [x] Run records persist workflow, requested_by, authorized context IDs, provider, model, prompt_version, schema_version, start/end timestamps, status, warnings and error details.
+- [x] Source references attached to a run resolve to stored source documents/versions; no fabricated citations.
+- [x] The AI Runs/Review Queue view lists runs, status, warnings and failures for the Formateur.
+- [x] Toggling AI off leaves authentication, curriculum, planning and delivery workflows operational.
+- [x] Contract tests run against a deterministic mocked provider; no live model is required for these tests.
+
+## Architectural Clarifications (Spec4 §18 D-16–D-18)
+
+- **Queue, Outbox & Checkpoints (D-16):** Dedicated `redis:7-alpine` + Node `worker`; PostgreSQL transactional outbox (`ai_runs`, `background_jobs`, `job_outbox`); fenced leases (`lease_token`), heartbeat renewal, and `FOR UPDATE SKIP LOCKED` reaper; epoch-scoped idempotency (`retry_epoch` on manual retry of `failed` runs, `attempt_number` on automatic claims; `UNIQUE(run_id, retry_epoch, output_key)` and epoch-aware events/checkpoints/sources); credential-free Python streaming one-way NDJSON checkpoints with honest at-least-once node execution and durable committed-checkpoint resume (model repeats bounded by configured attempt limit). `succeeded` and `needs_review` are strictly immutable terminal states.
+- **Two-Layer Kill Switch (D-16):** Effective availability = `AI_ENABLED && AI_ENGINE_ENABLED && db.ai_enabled`; test all **8 boolean combinations** plus independent deterministic `/parse` operation under disabled AI configurations. Preserve approved lifecycle states (no `paused`/`cancelled`): queued jobs remain durably `queued`; an active provider call is not assumed cancellable; between steps when disablement is observed, no further AI calls start and the fenced lease releases cleanly (`running → queued`) preserving committed checkpoints for safe resumption on re-enable.
+- **Provider Selection (D-17):** Explicit `AI_PROVIDER=mock|ollama` when `AI_ENGINE_ENABLED=true`, fail-fast validation, zero silent fallback, fail-closed production guard forbidding `mock`, no hardcoded model names; `AI_ENGINE_ENABLED=false` boots without provider config/init and keeps `/parse` operational. Provider health is strictly separate from Kill Switch state.
+- **Diagnostic Workflow & Citation Verification (D-16):** Real bounded `source_grounding_check` workflow exercises the full stack. Structured-output bounded repair (max 1 attempt) handles schema/serialization failures only and never bypasses or weakens server-side citation verification. `source_document_versions.page_count` is computed solely by deterministic `/parse` (nullable for legacy/unavailable metadata; identity/provenance columns stay immutable); PDFs enforce positive 1-based page bounds when known; DOCX/XLSX enforce verifiable document-location references (not PDF page semantics). Only verified citations enter `ai_run_sources`; invalid/out-of-scope citations are audited and force `needs_review`. Structural identity/scope verification is never represented as semantic claim-support proof.
+- **UI & Git Isolation (D-18):** Operational `/formateur/ai-runs` (active-only TanStack Query v5 polling, diagnostic trigger, full provenance/citation/checkpoint/epoch drawer, eligible-`failed` retry) and `/formateur/settings` (audited runtime Kill Switch + separate read-only Provider Health card + honest future placeholders). Complete Ticket 05 merge gate → merge to `main` → branch `feature/ticket-06-ai-run-infrastructure` from updated `main`.

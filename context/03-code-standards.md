@@ -217,7 +217,7 @@ await logAuditEvent({
 });
 ```
 
-Event vocabulary matches the approved overview (its Audit & System Events section): `account_created` / `role_assigned`, `curriculum_approved`, `source_document_uploaded`, `amendment_added`, `enrichment_approved` / `enrichment_rejected`, `enrichment_compatibility_confirmed`, `enrichment_compatibility_revoked`, `re_review_flag_resolved`, `curriculum_issue_resolved`, `curriculum_correction_recorded`, `curriculum_draft_created`, `curriculum_approval_rejected`, `source_document_replaced`, `artifact_approved` / `artifact_rejected`, `release_published`, `unlock_granted` / `unlock_revoked`, `grade_confirmed`, `status_overridden`, `delivery_recorded`, `evidence_recorded`, `ai_run_lifecycle`, `data_deleted`.
+Event vocabulary matches the approved overview (its Audit & System Events section): `account_created` / `role_assigned`, `curriculum_approved`, `source_document_uploaded`, `amendment_added`, `enrichment_approved` / `enrichment_rejected`, `enrichment_compatibility_confirmed`, `enrichment_compatibility_revoked`, `re_review_flag_resolved`, `curriculum_issue_resolved`, `curriculum_correction_recorded`, `curriculum_draft_created`, `curriculum_approval_rejected`, `source_document_replaced`, `artifact_approved` / `artifact_rejected`, `release_published`, `unlock_granted` / `unlock_revoked`, `grade_confirmed`, `status_overridden`, `delivery_recorded`, `evidence_recorded`, `ai_run_lifecycle`, `ai_kill_switch_updated`, `data_deleted`.
 
 Logs never contain passwords, secrets, full sensitive learner records, or unnecessary conversation content (spec §14.2).
 
@@ -264,7 +264,7 @@ No runtime dependency is added without updating this section first — with a on
 | `pino` | Structured JSON logging with secret redaction | Secrets-safe logging requirement; redacts password/secret fields from request logs |
 | `jose` | Signed session tokens | `bcryptjs` for password hashing |
 | `drizzle-orm`, `postgres.js`, `drizzle-kit` | DB access + migrations | Section 9 rules |
-| `bullmq` | Redis queues (AI runs, ingestion jobs) | Underlying connection via its `ioredis` link |
+| `bullmq`, `ioredis` | Redis queues (AI runs, ingestion jobs) | Explicit `ioredis` client passed to BullMQ `Queue`/`Worker` in native ESM |
 | `tailwindcss` v4 (+ `@tailwindcss/vite`) | Styling | Per `06-ui-tokens.md` — tokens via `@theme`, never raw hex |
 | `lucide-react`, `shadcn/ui` | Icons / component base | shadcn components vendored into `packages/ui` |
 | `react-router-dom` v7 | Client routing (Formateur shell) | `createBrowserRouter` + route loaders for auth redirects; role decisions stay server-side |
