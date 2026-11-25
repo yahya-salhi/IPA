@@ -1043,4 +1043,82 @@ describe("Ticket 06 — AI Run Infrastructure, Outbox, Idempotency, Citations & 
       .where(eq(sourceDocumentVersions.id, uploadedVersionId));
     expect(parsedVer?.pageCount).toBe(2);
   });
+
+  it("enforces 1-based retry_epoch and verifies attempt_number starts at 1 and increments only on actual execution claims", async () => {
+    // 1. Fresh queued run starts at retry_epoch = 1, attempt_number = 0 (unclaimed)
+    const created = await createAiRun(makeDeps(), {
+      actorId: formateurAId,
+      body: {
+        workflow: "source_grounding_check",
+        subjectId: subjectAId,
+        sourceDocumentVersionIds: [pdfSourceVersionAId],
+      },
+    });
+    expect(created.retryEpoch).toBe(1);
+    const queuedDetail = await getAiRunDetail(db, formateurAId, created.runId);
+    expect(queuedDetail.retryEpoch).toBe(1);
+    expect(queuedDetail.attemptNumber).toBe(0);
+
+    // 2. Pre-claim AI disablement does NOT claim or increment attempt_number
+    await updateAiRuntimeToggle(db, { actorId: formateurAId, enabled: false });
+    const deferred = await processAiRunJob(makeDeps(), { runId: created.runId, retryEpoch: 1 });
+    expect(deferred.outcome).toBe("deferred_ai_disabled");
+    expect((await getAiRunDetail(db, formateurAId, created.runId)).attemptNumber).toBe(0);
+
+    // 3. Re-enable AI -> 1st actual claim sets attempt_number = 1 (simulate transient timeout -> requeued)
+    await updateAiRuntimeToggle(db, { actorId: formateurAId, enabled: true });
+    let calls = 0;
+    customStreamHandler = async function* (input) {
+      calls += 1;
+      if (calls === 1) {
+        throw new AiEngineRequestError("AI_RUN_TIMEOUT", "timeout 1", 503, true);
+      }
+      yield* defaultStream(input, {
+        resultStatus: "failed",
+        errorCode: "SCHEMA_VALIDATION_FAILED",
+        errorMessage: "échec contrôlé",
+      });
+    };
+
+    const claim1 = await processAiRunJob(makeDeps(), { runId: created.runId, retryEpoch: 1 });
+    expect(claim1.outcome).toBe("requeued_for_retry");
+    const afterClaim1 = await getAiRunDetail(db, formateurAId, created.runId);
+    expect(afterClaim1.retryEpoch).toBe(1);
+    expect(afterClaim1.attemptNumber).toBe(1);
+
+    // 4. 2nd actual claim within same epoch increments attempt_number to 2 (ends failed)
+    const claim2 = await processAiRunJob(makeDeps(), { runId: created.runId, retryEpoch: 1 });
+    expect(claim2.status).toBe("failed");
+    const afterClaim2 = await getAiRunDetail(db, formateurAId, created.runId);
+    expect(afterClaim2.retryEpoch).toBe(1);
+    expect(afterClaim2.attemptNumber).toBe(2);
+
+    // 5. Duplicate delivery on terminal run does NOT increment attempt_number
+    const dup = await processAiRunJob(makeDeps(), { runId: created.runId, retryEpoch: 1 });
+    expect(dup.outcome).toBe("skipped_duplicate");
+    expect((await getAiRunDetail(db, formateurAId, created.runId)).attemptNumber).toBe(2);
+
+    // 6. Manual retry increments retry_epoch 1 -> 2 and resets attempt_number to 0 until claimed
+    customStreamHandler = undefined;
+    const retryRes = await request(app)
+      .post(`/api/ai/runs/${created.runId}/retry`)
+      .set("Cookie", formateurACookie);
+    expect(retryRes.status).toBe(202);
+    expect((retryRes.body as { retryEpoch: number }).retryEpoch).toBe(2);
+    const queuedEpoch2 = await getAiRunDetail(db, formateurAId, created.runId);
+    expect(queuedEpoch2.retryEpoch).toBe(2);
+    expect(queuedEpoch2.attemptNumber).toBe(0);
+
+    // 7. First actual claim of epoch 2 starts at attempt_number = 1
+    const epoch2Claim1 = await processAiRunJob(makeDeps(), { runId: created.runId, retryEpoch: 2 });
+    expect(epoch2Claim1.status).toBe("succeeded");
+    const finalDetail = await getAiRunDetail(db, formateurAId, created.runId);
+    expect(finalDetail.retryEpoch).toBe(2);
+    expect(finalDetail.attemptNumber).toBe(1);
+    expect(
+      finalDetail.checkpoints
+        .filter((c) => c.retryEpoch === 2)
+        .every((c) => c.attemptNumber === 1),
+    ).toBe(true);
+  });
 });
