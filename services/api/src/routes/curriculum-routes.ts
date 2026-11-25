@@ -262,6 +262,8 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
             extractedDocumentVersions.push({
               versionId: document.versionId,
               parserVersion: parsed.parser_version,
+              pageCount:
+                parsed.kind === "pdf" && parsed.page_count > 0 ? parsed.page_count : null,
               hasBlockingWarnings: parsed.warnings.some(
                 (warning) => warning.severity === "blocking",
               ),

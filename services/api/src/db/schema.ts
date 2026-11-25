@@ -13,6 +13,9 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   AffectedSessionRef,
+  AiRunStatus,
+  AiRunWarning,
+  AiRunWorkflow,
   AmendmentKind,
   AmendmentLifecycleStatus,
   AmendmentOrigin,
@@ -24,6 +27,7 @@ import type {
   ReReviewFlagStatus,
   ReReviewResolutionTrigger,
   ReReviewTargetType,
+  RejectedAiCitation,
   SourceCategory,
   SourceExtractionStatus,
 } from "@ipa/contracts";
@@ -128,6 +132,7 @@ export const sourceDocumentVersions = pgTable(
     sha256: text("sha256"),
     uploadedBy: uuid("uploaded_by").references(() => users.id),
     parserVersion: text("parser_version"),
+    pageCount: integer("page_count"),
     extractionStatus: text("extraction_status")
       .$type<SourceExtractionStatus>()
       .notNull()
@@ -463,3 +468,209 @@ export const curriculumReReviewFlags = pgTable(
     ),
   ],
 );
+
+export const aiRuntimeSettings = pgTable("ai_runtime_settings", {
+  id: integer("id").primaryKey(),
+  aiEnabled: boolean("ai_enabled").notNull().default(true),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const aiRuns = pgTable(
+  "ai_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workflow: text("workflow").$type<AiRunWorkflow>().notNull(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    curriculumVersionId: uuid("curriculum_version_id").references(() => curriculumVersions.id),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => users.id),
+    status: text("status").$type<AiRunStatus>().notNull().default("queued"),
+    retryEpoch: integer("retry_epoch").notNull().default(1),
+    attemptNumber: integer("attempt_number").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    idempotencyKey: text("idempotency_key"),
+    authorizedContextJson: jsonb("authorized_context_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    inputRefsJson: jsonb("input_refs_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    provider: text("provider"),
+    model: text("model"),
+    runtimeVersion: text("runtime_version"),
+    isMock: boolean("is_mock").notNull().default(false),
+    promptVersion: text("prompt_version"),
+    schemaVersion: text("schema_version"),
+    warningsJson: jsonb("warnings_json")
+      .$type<AiRunWarning[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    rejectedCitationsJson: jsonb("rejected_citations_json")
+      .$type<RejectedAiCitation[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("ai_runs_workflow_status_created_idx").on(table.workflow, table.status, table.createdAt),
+    index("ai_runs_subject_created_idx").on(table.subjectId, table.createdAt),
+    index("ai_runs_requested_by_created_idx").on(table.requestedBy, table.createdAt),
+  ],
+);
+
+export const aiRunCheckpoints = pgTable(
+  "ai_run_checkpoints",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => aiRuns.id, { onDelete: "cascade" }),
+    retryEpoch: integer("retry_epoch").notNull(),
+    attemptNumber: integer("attempt_number").notNull(),
+    checkpointKey: text("checkpoint_key").notNull(),
+    checkpointOrder: integer("checkpoint_order").notNull(),
+    frameSchemaVersion: text("frame_schema_version").notNull(),
+    stateJson: jsonb("state_json").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("ai_run_checkpoints_resume_idx").on(
+      table.runId,
+      table.retryEpoch,
+      table.checkpointOrder,
+    ),
+  ],
+);
+
+export const aiRunEvents = pgTable(
+  "ai_run_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => aiRuns.id, { onDelete: "cascade" }),
+    retryEpoch: integer("retry_epoch").notNull(),
+    attemptNumber: integer("attempt_number").notNull().default(0),
+    seq: integer("seq").notNull().default(0),
+    eventDedupeKey: text("event_dedupe_key").notNull(),
+    event: text("event").notNull(),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("ai_run_events_run_epoch_idx").on(table.runId, table.retryEpoch, table.occurredAt),
+  ],
+);
+
+export const aiRunSources = pgTable(
+  "ai_run_sources",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => aiRuns.id, { onDelete: "cascade" }),
+    retryEpoch: integer("retry_epoch").notNull(),
+    documentVersionId: uuid("document_version_id")
+      .notNull()
+      .references(() => sourceDocumentVersions.id),
+    chunkId: uuid("chunk_id"),
+    chunkKey: text("chunk_key").notNull().default(""),
+    pageNumber: integer("page_number"),
+    section: text("section"),
+    locationKey: text("location_key").notNull().default(""),
+    claim: text("claim").notNull(),
+    claimHash: text("claim_hash").notNull(),
+    verificationScope: text("verification_scope")
+      .$type<"identity_and_scope_only">()
+      .notNull()
+      .default("identity_and_scope_only"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("ai_run_sources_run_epoch_idx").on(table.runId, table.retryEpoch),
+    index("ai_run_sources_doc_version_idx").on(table.documentVersionId),
+  ],
+);
+
+export const aiRunOutputs = pgTable(
+  "ai_run_outputs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => aiRuns.id, { onDelete: "cascade" }),
+    retryEpoch: integer("retry_epoch").notNull(),
+    outputKey: text("output_key").notNull(),
+    outputType: text("output_type").notNull(),
+    schemaVersion: text("schema_version").notNull(),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("ai_run_outputs_run_epoch_idx").on(table.runId, table.retryEpoch)],
+);
+
+export const backgroundJobs = pgTable("background_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id")
+    .notNull()
+    .references(() => aiRuns.id, { onDelete: "cascade" }),
+  retryEpoch: integer("retry_epoch").notNull(),
+  jobType: text("job_type").notNull(),
+  payloadJson: jsonb("payload_json")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  status: text("status")
+    .$type<"queued" | "running" | "completed" | "failed">()
+    .notNull()
+    .default("queued"),
+  attempts: integer("attempts").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  dispatchSeq: integer("dispatch_seq").notNull().default(1),
+  leaseToken: uuid("lease_token"),
+  leaseOwner: text("lease_owner"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const jobOutbox = pgTable("job_outbox", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  backgroundJobId: uuid("background_job_id")
+    .notNull()
+    .references(() => backgroundJobs.id, { onDelete: "cascade" }),
+  runId: uuid("run_id")
+    .notNull()
+    .references(() => aiRuns.id, { onDelete: "cascade" }),
+  retryEpoch: integer("retry_epoch").notNull(),
+  dispatchSeq: integer("dispatch_seq").notNull(),
+  queueName: text("queue_name").notNull().default("ai-runs"),
+  jobName: text("job_name").notNull(),
+  bullmqJobId: text("bullmq_job_id").notNull().unique(),
+  payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull(),
+  status: text("status").$type<"pending" | "published">().notNull().default("pending"),
+  publishAttempts: integer("publish_attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

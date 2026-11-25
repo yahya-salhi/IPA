@@ -1,14 +1,16 @@
 # Local development overrides — auto-loaded by `docker compose` alongside
 # docker-compose.yml. Contains no secrets (ports only).
 #
-# Publishes postgres and ai-engine on the host's loopback only (127.0.0.1) so
-# the local `npm run dev:api` workflow (tsx watch on the host, see README § Development)
-# can reach the same database and parsing engine the compose stack uses. Binding to
-# 127.0.0.1 keeps both services invisible on the LAN — never change this to 0.0.0.0.
+# Publishes postgres, redis, and ai-engine on the host's loopback only (127.0.0.1) so
+# the local `npm run dev:api` / `npm run dev:worker` workflows can reach the same
+# services the compose stack uses. Binding to 127.0.0.1 keeps them invisible on the LAN.
 services:
   postgres:
     ports:
       - "127.0.0.1:55432:5432"
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
   ai-engine:
     ports:
       - "127.0.0.1:8000:8000"

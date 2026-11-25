@@ -13,6 +13,7 @@
   "scripts": {
     "build": "npm run build -w @ipa/contracts && npm run build --workspaces --if-present",
     "dev:api": "npm run dev -w services/api",
+    "dev:worker": "npm run dev:worker -w services/api",
     "dev:web": "npm run dev -w apps/web",
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint .",

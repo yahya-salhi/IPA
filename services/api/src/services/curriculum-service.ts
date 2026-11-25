@@ -122,6 +122,7 @@ export interface ExtractedDocumentVersionUpdate {
   versionId: string;
   parserVersion: string;
   hasBlockingWarnings: boolean;
+  pageCount?: number | null;
 }
 
 export type StoredCurriculumIssue = CurriculumIssue & { id: string };
@@ -639,6 +640,7 @@ export async function createCurriculumDraft(
           .update(sourceDocumentVersions)
           .set({
             parserVersion: item.parserVersion,
+            ...(item.pageCount !== undefined ? { pageCount: item.pageCount } : {}),
             extractionStatus: item.hasBlockingWarnings ? "flagged" : "extracted",
             extractedAt: sql`now()`,
             updatedAt: sql`now()`,

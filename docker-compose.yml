@@ -1,6 +1,6 @@
-# IPA — local deployment stack (tickets 03–04).
-# PostgreSQL + AI parsing engine + application API + Formateur web (nginx SPA with same-origin /api proxy).
-# Configuration comes from .env (copy .env.example and fill it in) — no secrets in this file.
+# IPA — local deployment stack (tickets 03–06).
+# PostgreSQL + Redis + Python AI engine + application API + dedicated Node AI worker + Formateur web.
+# Configuration comes from .env (copy .env.example and fill it in) — no secrets or hardcoded model IDs here.
 
 name: ipa
 
@@ -21,11 +21,30 @@ services:
       retries: 12
       start_period: 10s
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
   ai-engine:
     build:
       context: .
       dockerfile: services/ai-engine/Dockerfile
     restart: unless-stopped
+    environment:
+      AI_ENGINE_ENABLED: ${AI_ENGINE_ENABLED:-true}
+      AI_ENVIRONMENT: ${AI_ENVIRONMENT:-development}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      AI_PROVIDER_TIMEOUT_SECONDS: ${AI_PROVIDER_TIMEOUT_SECONDS:-60}
+      AI_PROVIDER_HEALTH_TIMEOUT_SECONDS: ${AI_PROVIDER_HEALTH_TIMEOUT_SECONDS:-5}
     healthcheck:
       test:
         [
@@ -47,12 +66,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       ai-engine:
         condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: "3000"
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SEED_FORMATEUR_NAME: ${SEED_FORMATEUR_NAME:?set SEED_FORMATEUR_NAME in .env}
@@ -62,7 +84,11 @@ services:
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
       MAX_PAGES: ${MAX_PAGES:?set MAX_PAGES in .env}
       AI_ENGINE_URL: http://ai-engine:8000
-      AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-30000}
+      AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-180000}
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_RUN_MAX_ATTEMPTS: ${AI_RUN_MAX_ATTEMPTS:-3}
+      AI_RUN_TIMEOUT_MS: ${AI_RUN_TIMEOUT_MS:-60000}
+      AI_WORKER_LEASE_MS: ${AI_WORKER_LEASE_MS:-60000}
     volumes:
       # Original curriculum documents — outside the web root, persisted across rebuilds.
       - sourcedata:/repo/storage
@@ -72,6 +98,42 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+
+  worker:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/src/worker.js"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-engine:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      STORAGE_ROOT: /repo/storage
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
+      MAX_PAGES: ${MAX_PAGES:?set MAX_PAGES in .env}
+      AI_ENGINE_URL: http://ai-engine:8000
+      AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-180000}
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_RUN_MAX_ATTEMPTS: ${AI_RUN_MAX_ATTEMPTS:-3}
+      AI_RUN_TIMEOUT_MS: ${AI_RUN_TIMEOUT_MS:-60000}
+      AI_WORKER_LEASE_MS: ${AI_WORKER_LEASE_MS:-60000}
+      AI_WORKER_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-2}
+      AI_OUTBOX_POLL_MS: ${AI_OUTBOX_POLL_MS:-2000}
+      AI_REAPER_POLL_MS: ${AI_REAPER_POLL_MS:-5000}
+    volumes:
+      - sourcedata:/repo/storage
 
   web:
     build:
