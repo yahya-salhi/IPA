@@ -8,6 +8,11 @@ import {
   aiStatusResponseSchema,
   createAiRunRequestSchema,
   createAiRunResponseSchema,
+  formateurRetrievalQueryRequestSchema,
+  formateurRetrievalQueryResponseSchema,
+  sourceIndexStatusResponseSchema,
+  triggerReindexRequestSchema,
+  triggerReindexResponseSchema,
   updateAiRuntimeToggleRequestSchema,
 } from "@ipa/contracts";
 import type { AppDeps } from "../app-deps.js";
@@ -22,8 +27,11 @@ import {
 } from "../services/ai-runs-service.js";
 import { getAiStatus, updateAiRuntimeToggle } from "../services/ai-status-service.js";
 import { publishPendingOutboxBatch } from "../services/ai-worker-service.js";
+import { queryFormateurGroundedSources } from "../services/formateur-retrieval-service.js";
+import { enqueueSubjectReindex, getSourceIndexStatus } from "../services/source-indexing-service.js";
 
 const runParamsSchema = z.object({ runId: z.uuid() });
+const subjectParamsSchema = z.object({ subjectId: z.uuid() });
 
 export function makeAiRouter(deps: AppDeps): Router {
   const router = Router();
@@ -142,6 +150,67 @@ export function makeAiRouter(deps: AppDeps): Router {
           runId,
         });
         res.status(202).json(createAiRunResponseSchema.parse(retried));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // Ticket 07: Minimum Formateur-only grounded retrieval & indexing routes (Decision F).
+  // No learner HTTP endpoints exist in Ticket 07.
+  router.get(
+    "/subjects/:subjectId/retrieval/status",
+    validate({ params: subjectParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const status = await getSourceIndexStatus(deps, {
+          actorId: requireSession(req).sub,
+          subjectId,
+        });
+        res.status(200).json(sourceIndexStatusResponseSchema.parse(status));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/subjects/:subjectId/retrieval/reindex",
+    validate({ params: subjectParamsSchema, body: triggerReindexRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const body = req.validated?.body as z.infer<typeof triggerReindexRequestSchema>;
+        const rawKey = req.header("idempotency-key");
+        const idempotencyKey = rawKey && rawKey.trim().length > 0 ? rawKey.trim() : undefined;
+        const result = await enqueueSubjectReindex(deps, {
+          actorId: requireSession(req).sub,
+          subjectId,
+          body,
+          idempotencyKey,
+          publishOutbox: () => publishPendingOutboxBatch(deps, { limit: 10 }),
+        });
+        res.status(202).json(triggerReindexResponseSchema.parse(result));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/subjects/:subjectId/retrieval/query",
+    validate({ params: subjectParamsSchema, body: formateurRetrievalQueryRequestSchema }),
+    async (req, res, next) => {
+      try {
+        const { subjectId } = req.validated?.params as { subjectId: string };
+        const body = req.validated?.body as z.infer<typeof formateurRetrievalQueryRequestSchema>;
+        const result = await queryFormateurGroundedSources(deps, {
+          actorId: requireSession(req).sub,
+          subjectId,
+          body,
+        });
+        res.status(200).json(formateurRetrievalQueryResponseSchema.parse(result));
       } catch (error) {
         next(error);
       }

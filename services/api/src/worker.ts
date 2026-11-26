@@ -3,6 +3,7 @@ import pino from "pino";
 import { createDb } from "./db/client.js";
 import { loadEnv } from "./env.js";
 import { createHttpAiEngineClient } from "./services/ai-engine-client-http.js";
+import { createHttpSourceParser } from "./services/ai-engine-parser.js";
 import { createBullMqQueue, createRedisClient } from "./services/ai-queue-bullmq.js";
 import {
   processAiRunJob,
@@ -20,9 +21,10 @@ const logger = pino({
 });
 
 const { db, client } = createDb(env);
+const parser = createHttpSourceParser(env.AI_ENGINE_URL, env.AI_ENGINE_TIMEOUT_MS);
 const aiEngineClient = createHttpAiEngineClient(env.AI_ENGINE_URL, env.AI_RUN_TIMEOUT_MS);
 const aiQueue = createBullMqQueue(env.REDIS_URL);
-const workerDeps = { env, db, logger, aiEngineClient, aiQueue };
+const workerDeps = { env, db, logger, parser, aiEngineClient, aiQueue };
 const workerId = `ipa-worker-${process.pid}`;
 
 const workerRedis = createRedisClient(env.REDIS_URL);

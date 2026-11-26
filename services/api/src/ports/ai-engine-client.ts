@@ -1,4 +1,8 @@
-import type { AiProviderHealthStatus, NdjsonStreamFrame } from "@ipa/contracts";
+import type {
+  AiProviderHealthStatus,
+  EngineEmbedResponse,
+  NdjsonStreamFrame,
+} from "@ipa/contracts";
 
 export interface EngineProviderHealthSnapshot {
   status: AiProviderHealthStatus;
@@ -61,6 +65,10 @@ export class AiEngineRequestError extends Error {
 
 export interface AiEngineClient {
   getHealth(): Promise<EngineHealthSnapshot>;
+  embedTexts(
+    texts: readonly string[],
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<EngineEmbedResponse>;
   executeWorkflow(
     input: EngineExecuteWorkflowInput,
     options?: { signal?: AbortSignal; timeoutMs?: number },

@@ -1,4 +1,9 @@
-import { ndjsonStreamFrameSchema, type NdjsonStreamFrame } from "@ipa/contracts";
+import {
+  engineEmbedResponseSchema,
+  ndjsonStreamFrameSchema,
+  type EngineEmbedResponse,
+  type NdjsonStreamFrame,
+} from "@ipa/contracts";
 import {
   AiEngineRequestError,
   type AiEngineClient,
@@ -97,6 +102,100 @@ export function createHttpAiEngineClient(
         };
       } finally {
         clearTimeout(timer);
+      }
+    },
+
+    async embedTexts(
+      texts: readonly string[],
+      options?: { signal?: AbortSignal; timeoutMs?: number },
+    ): Promise<EngineEmbedResponse> {
+      const controller = new AbortController();
+      const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
+      const timer = setTimeout(() => controller.abort(new Error("AI_EMBED_TIMEOUT")), timeoutMs);
+
+      const onExternalAbort = (): void => {
+        controller.abort(options?.signal?.reason);
+      };
+      if (options?.signal) {
+        if (options.signal.aborted) {
+          clearTimeout(timer);
+          throw new AiEngineRequestError(
+            "EXECUTION_ABORTED",
+            "Calcul d'embeddings interrompu.",
+            499,
+            false,
+          );
+        }
+        options.signal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+
+      try {
+        let response: Response;
+        try {
+          response = await fetch(`${normalizedBase}/embeddings`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ texts: [...texts] }),
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (options?.signal?.aborted) {
+            throw new AiEngineRequestError(
+              "EXECUTION_ABORTED",
+              "Calcul d'embeddings interrompu.",
+              499,
+              false,
+            );
+          }
+          const isTimeout =
+            error instanceof Error &&
+            (error.name === "AbortError" || error.message === "AI_EMBED_TIMEOUT");
+          throw new AiEngineRequestError(
+            isTimeout ? "AI_PROVIDER_TIMEOUT" : "AI_ENGINE_UNREACHABLE",
+            isTimeout
+              ? "Le délai de calcul des embeddings a été dépassé."
+              : "Le moteur IA local est inaccessible pour les embeddings.",
+            503,
+            true,
+          );
+        }
+
+        if (!response.ok) {
+          let code = "AI_EMBED_ERROR";
+          let message = `Le moteur IA a refusé la requête d'embeddings (HTTP ${response.status}).`;
+          try {
+            const payload = (await response.json()) as {
+              detail?: { code?: string; message?: string } | string;
+            };
+            if (typeof payload.detail === "object" && payload.detail !== null) {
+              if (typeof payload.detail.code === "string") code = payload.detail.code;
+              if (typeof payload.detail.message === "string") message = payload.detail.message;
+            } else if (typeof payload.detail === "string") {
+              message = payload.detail;
+            }
+          } catch {
+            // keep default message
+          }
+          const retryable = response.status >= 500 && code !== "AI_DISABLED";
+          throw new AiEngineRequestError(code, message, response.status, retryable);
+        }
+
+        const raw: unknown = await response.json();
+        const parsed = engineEmbedResponseSchema.parse(raw);
+        if (parsed.vectors.length !== texts.length) {
+          throw new AiEngineRequestError(
+            "AI_PROVIDER_INVALID_RESPONSE",
+            "Nombre de vecteurs retournés incohérent avec le lot de textes envoyé.",
+            502,
+            true,
+          );
+        }
+        return parsed;
+      } finally {
+        clearTimeout(timer);
+        if (options?.signal) {
+          options.signal.removeEventListener("abort", onExternalAbort);
+        }
       }
     },
 

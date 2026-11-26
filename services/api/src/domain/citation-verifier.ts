@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import type {
   AiRunWarning,
+  ChunkOrigin,
   CitationRejectionReason,
+  ClaimGroundingMode,
   NdjsonSourceCitation,
   RejectedAiCitation,
+  SourceCategory,
 } from "@ipa/contracts";
 
 const UUID_REGEX =
@@ -283,4 +286,248 @@ export function verifyModelCitations(input: {
   }
 
   return { verified, rejected, warnings };
+}
+
+export interface RetrievedChunkForVerification {
+  chunkId: string;
+  subjectId: string;
+  origin: ChunkOrigin;
+  documentVersionId: string | null;
+  documentCategory: SourceCategory | null;
+  amendmentId: string | null;
+  pageNumber: number | null;
+  section: string | null;
+  location: string;
+  contentSha256: string;
+}
+
+export interface ProposedChunkCitation {
+  chunkId: string;
+  documentVersionId?: string | null;
+  documentCategory?: SourceCategory | null;
+  amendmentId?: string | null;
+  origin?: ChunkOrigin | null;
+  claim: string;
+  /** True when the claim is presented as an official curriculum requirement (Spec4 §3.1, §10.5). */
+  isOfficialClaim?: boolean;
+}
+
+export interface VerifiedChunkCitationToPersist {
+  documentVersionId: string | null;
+  amendmentId: string | null;
+  chunkId: string;
+  chunkKey: string;
+  origin: ChunkOrigin;
+  documentCategory: SourceCategory | null;
+  pageNumber: number | null;
+  section: string | null;
+  location: string;
+  locationKey: string;
+  chunkContentSha256: string;
+  claim: string;
+  claimHash: string;
+  verificationScope: "retrieved_chunk_membership";
+}
+
+export interface ChunkCitationVerificationResult {
+  evidenceStatus: "sufficient" | "source_not_found";
+  verified: VerifiedChunkCitationToPersist[];
+  rejected: RejectedAiCitation[];
+  warnings: AiRunWarning[];
+}
+
+/**
+ * Strict Ticket 07 retrieved-chunk citation verifier (Spec4 §3.1, §10.5):
+ * - Enforces exact membership of every cited `chunkId` in the retrieved chunk set.
+ * - Verifies origin, documentVersionId, documentCategory, and amendmentId match the
+ *   authoritative retrieved chunk (never trusts model-supplied locations or hashes).
+ * - Rejects official curriculum claims supported only by `instructor_defined` chunks.
+ * - Returns `evidenceStatus: "source_not_found"` whenever evidence is empty or zero
+ *   citations survive verification — never fabricates citations or locations.
+ */
+export function verifyRetrievedChunkCitations(input: {
+  retryEpoch: number;
+  subjectId: string;
+  claimGroundingMode: ClaimGroundingMode;
+  retrievedChunks: ReadonlyMap<string, RetrievedChunkForVerification>;
+  proposedCitations: readonly ProposedChunkCitation[];
+}): ChunkCitationVerificationResult {
+  const verified: VerifiedChunkCitationToPersist[] = [];
+  const rejected: RejectedAiCitation[] = [];
+  const warnings: AiRunWarning[] = [];
+  const seenKeys = new Set<string>();
+
+  if (input.retrievedChunks.size === 0) {
+    for (const citation of input.proposedCitations) {
+      rejected.push({
+        retryEpoch: input.retryEpoch,
+        documentVersionId: citation.documentVersionId ?? "",
+        chunkId: citation.chunkId,
+        pageNumber: null,
+        section: null,
+        claim: citation.claim,
+        reason: "INSUFFICIENT_EVIDENCE_SOURCE_NOT_FOUND",
+        detail: "Aucun fragment source pertinent n'a été récupéré (source_not_found).",
+      });
+    }
+    warnings.push({
+      code: "SOURCE_NOT_FOUND",
+      message: "Aucune source autorisée pertinente n'a été trouvée pour fonder cette réponse.",
+      requiresInstructorReview: true,
+    });
+    return {
+      evidenceStatus: "source_not_found",
+      verified,
+      rejected,
+      warnings,
+    };
+  }
+
+  for (const citation of input.proposedCitations) {
+    const normalizedChunkId = citation.chunkId.trim();
+    const normalizedClaim = normalizeClaim(citation.claim);
+
+    const chunk = UUID_REGEX.test(normalizedChunkId)
+      ? input.retrievedChunks.get(normalizedChunkId)
+      : undefined;
+
+    if (!chunk) {
+      rejected.push({
+        retryEpoch: input.retryEpoch,
+        documentVersionId: citation.documentVersionId ?? "",
+        chunkId: citation.chunkId,
+        pageNumber: null,
+        section: null,
+        claim: citation.claim,
+        reason: "CHUNK_NOT_IN_RETRIEVED_SET",
+        detail:
+          "Le fragment cité ne fait pas partie de l'ensemble de fragments effectivement récupérés.",
+      });
+      continue;
+    }
+
+    if (chunk.subjectId !== input.subjectId) {
+      rejected.push({
+        retryEpoch: input.retryEpoch,
+        documentVersionId: chunk.documentVersionId ?? "",
+        chunkId: chunk.chunkId,
+        pageNumber: chunk.pageNumber,
+        section: chunk.section,
+        claim: citation.claim,
+        reason: "OUT_OF_SUBJECT_SCOPE",
+        detail: "Le fragment cité appartient à une autre matière.",
+      });
+      continue;
+    }
+
+    const requiresOfficial =
+      input.claimGroundingMode === "official_only" || citation.isOfficialClaim === true;
+    if (requiresOfficial && chunk.origin !== "official") {
+      rejected.push({
+        retryEpoch: input.retryEpoch,
+        documentVersionId: chunk.documentVersionId ?? "",
+        chunkId: chunk.chunkId,
+        pageNumber: chunk.pageNumber,
+        section: chunk.section,
+        claim: citation.claim,
+        reason: "OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN",
+        detail:
+          "Une exigence officielle du programme ne peut pas être fondée sur un enrichissement défini par le formateur.",
+      });
+      continue;
+    }
+
+    const originMismatch =
+      citation.origin !== undefined && citation.origin !== null && citation.origin !== chunk.origin;
+    const docVersionMismatch =
+      citation.documentVersionId !== undefined &&
+      citation.documentVersionId !== null &&
+      citation.documentVersionId !== chunk.documentVersionId;
+    const docCategoryMismatch =
+      citation.documentCategory !== undefined &&
+      citation.documentCategory !== null &&
+      citation.documentCategory !== chunk.documentCategory;
+    const amendmentMismatch =
+      citation.amendmentId !== undefined &&
+      citation.amendmentId !== null &&
+      citation.amendmentId !== chunk.amendmentId;
+
+    if (originMismatch || docVersionMismatch || docCategoryMismatch || amendmentMismatch) {
+      rejected.push({
+        retryEpoch: input.retryEpoch,
+        documentVersionId: citation.documentVersionId ?? chunk.documentVersionId ?? "",
+        chunkId: chunk.chunkId,
+        pageNumber: chunk.pageNumber,
+        section: chunk.section,
+        claim: citation.claim,
+        reason: "CHUNK_PROVENANCE_MISMATCH",
+        detail:
+          "La provenance déclarée de la citation (origine, catégorie ou référence source) ne correspond pas au fragment récupéré.",
+      });
+      continue;
+    }
+
+    if (!normalizedClaim) {
+      rejected.push({
+        retryEpoch: input.retryEpoch,
+        documentVersionId: chunk.documentVersionId ?? "",
+        chunkId: chunk.chunkId,
+        pageNumber: chunk.pageNumber,
+        section: chunk.section,
+        claim: citation.claim,
+        reason: "INVALID_LOCATION_REFERENCE",
+        detail: "L'affirmation associée à la citation est vide.",
+      });
+      continue;
+    }
+
+    const claimHash = sha256(normalizedClaim.toLowerCase());
+    const locationKey = normalizeLocation(chunk.location);
+    const dedupeKey = `${chunk.chunkId}|${locationKey}|${claimHash}`;
+    if (seenKeys.has(dedupeKey)) {
+      continue;
+    }
+    seenKeys.add(dedupeKey);
+
+    verified.push({
+      documentVersionId: chunk.documentVersionId,
+      amendmentId: chunk.amendmentId,
+      chunkId: chunk.chunkId,
+      chunkKey: chunk.chunkId,
+      origin: chunk.origin,
+      documentCategory: chunk.documentCategory,
+      pageNumber: chunk.pageNumber,
+      section: chunk.section,
+      location: chunk.location,
+      locationKey,
+      chunkContentSha256: chunk.contentSha256,
+      claim: normalizedClaim,
+      claimHash,
+      verificationScope: "retrieved_chunk_membership",
+    });
+  }
+
+  if (rejected.length > 0) {
+    warnings.push({
+      code: "UNVERIFIED_SOURCE_REFERENCE_REJECTED",
+      message: `${rejected.length} citation(s) proposée(s) ont été rejetées lors de la vérification stricte d'appartenance et de provenance.`,
+      requiresInstructorReview: true,
+    });
+  }
+
+  const evidenceStatus = verified.length > 0 ? "sufficient" : "source_not_found";
+  if (evidenceStatus === "source_not_found") {
+    warnings.push({
+      code: "SOURCE_NOT_FOUND",
+      message: "Aucune citation vérifiée ne soutient la demande (source_not_found).",
+      requiresInstructorReview: true,
+    });
+  }
+
+  return {
+    evidenceStatus,
+    verified,
+    rejected,
+    warnings,
+  };
 }

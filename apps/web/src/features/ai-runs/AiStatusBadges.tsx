@@ -43,6 +43,11 @@ export const CITATION_REASON_LABELS: Record<CitationRejectionReason, string> = {
   PAGE_OUT_OF_BOUNDS: "Page hors limites du document vérifié",
   PDF_PAGE_SEMANTICS_ON_NON_PDF: "Numéro de page PDF appliqué à un fichier DOCX/XLSX",
   INVALID_LOCATION_REFERENCE: "Référence documentaire non vérifiable",
+  CHUNK_NOT_IN_RETRIEVED_SET: "Fragment absent de l'ensemble récupéré",
+  CHUNK_PROVENANCE_MISMATCH: "Provenance du fragment incohérente",
+  OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN:
+    "Une exigence officielle exige une source d'origine officielle",
+  INSUFFICIENT_EVIDENCE_SOURCE_NOT_FOUND: "Preuve insuffisante (source introuvable)",
 };
 
 export function AiRunStatusBadge({ status }: { status: AiRunStatus }) {

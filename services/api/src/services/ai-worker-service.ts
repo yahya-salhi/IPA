@@ -33,13 +33,17 @@ import {
   type EngineExecuteWorkflowInput,
 } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
+import type { SourceParser } from "../ports/source-parser.js";
+import { reapOrphanedManifestLeases } from "../repositories/source-index-repository.js";
 import { evaluateEffectiveAiAvailability, readRuntimeToggle } from "./ai-status-service.js";
 import { logAuditEvent } from "./audit-service.js";
+import { executeSourceIndexRebuild } from "./source-indexing-service.js";
 
 export interface AiWorkerDeps {
   env: ApiEnv;
   db: Db;
   logger: Logger;
+  parser?: SourceParser;
   aiEngineClient: AiEngineClient;
   aiQueue: AiRunQueue;
 }
@@ -196,7 +200,7 @@ export async function publishPendingOutboxBatch(
  */
 export async function reapExpiredLeases(
   deps: AiWorkerDeps,
-): Promise<{ requeued: number; failed: number }> {
+): Promise<{ requeued: number; failed: number; reapedManifests: number; deletedStagingChunks: number }> {
   let requeued = 0;
   let failed = 0;
 
@@ -336,7 +340,16 @@ export async function reapExpiredLeases(
     if (step === "failed") failed += 1;
   }
 
-  return { requeued, failed };
+  // Reap expired manifest leases in isolated manifest-only transactions,
+  // preserving global lock order (background_jobs -> ai_runs -> source_index_manifests).
+  const manifestReap = await reapOrphanedManifestLeases(deps.db);
+
+  return {
+    requeued,
+    failed,
+    reapedManifests: manifestReap.reapedManifests,
+    deletedStagingChunks: manifestReap.deletedStagingChunks,
+  };
 }
 
 async function ensurePendingOutboxForQueuedJob(
@@ -706,6 +719,297 @@ export async function processAiRunJob(
     return released
       ? { outcome: "deferred_ai_disabled", status: "queued" }
       : { outcome: "lease_lost" };
+  }
+
+  // 3. Branch on workflow: Ticket 07 `source_index_rebuild` runs directly on the Node worker
+  //    using Python /parse + /embeddings ports and atomic generational manifest fencing.
+  if (claimed.run.workflow === "source_index_rebuild") {
+    const abortController = new AbortController();
+    let leaseLost = false;
+    const renewIntervalMs = Math.max(250, Math.floor(deps.env.AI_WORKER_LEASE_MS / 3));
+    const heartbeat = setInterval(() => {
+      void renewLease(deps.db, claimed.jobId, leaseToken, deps.env.AI_WORKER_LEASE_MS)
+        .then((ok) => {
+          if (!ok) {
+            leaseLost = true;
+            abortController.abort(new LeaseLostError());
+          }
+        })
+        .catch(() => {
+          // Next fenced DB write verifies lease ownership.
+        });
+    }, renewIntervalMs);
+
+    try {
+      if (!deps.parser) {
+        throw new AiEngineRequestError(
+          "PARSER_NOT_CONFIGURED",
+          "Le parseur documentaire n'est pas configuré sur ce travailleur.",
+          500,
+          false,
+        );
+      }
+
+      const rebuild = await executeSourceIndexRebuild(
+        {
+          env: deps.env,
+          db: deps.db,
+          logger: deps.logger,
+          parser: deps.parser,
+          aiEngineClient: deps.aiEngineClient,
+        },
+        {
+          subjectId: claimed.run.subjectId,
+          indexingJobId: claimed.jobId,
+          leaseOwner: workerId,
+          signal: abortController.signal,
+        },
+      );
+
+      if (leaseLost || abortController.signal.aborted) {
+        throw new LeaseLostError();
+      }
+
+      if (input.hooks?.beforeFinalCommit) {
+        await input.hooks.beforeFinalCommit({ jobId: claimed.jobId, leaseToken });
+      }
+
+      await deps.db.transaction(async (tx) => {
+        const [job] = await tx
+          .select()
+          .from(backgroundJobs)
+          .where(eq(backgroundJobs.id, claimed.jobId))
+          .for("update");
+        if (!job || job.status !== "running" || job.leaseToken !== leaseToken) {
+          throw new LeaseLostError();
+        }
+
+        const [run] = await tx
+          .select()
+          .from(aiRuns)
+          .where(eq(aiRuns.id, claimed.run.id))
+          .for("update");
+        if (!run || run.status !== "running" || run.retryEpoch !== input.retryEpoch) {
+          throw new LeaseLostError();
+        }
+
+        await tx
+          .insert(aiRunOutputs)
+          .values({
+            runId: run.id,
+            retryEpoch: input.retryEpoch,
+            outputKey: "index_rebuild_summary",
+            outputType: "source_index_rebuild",
+            schemaVersion: "1.0",
+            payloadJson: {
+              manifestId: rebuild.manifestId,
+              activeGeneration: rebuild.activeGeneration,
+              chunkCount: rebuild.chunkCount,
+              officialDocumentVersionCount: rebuild.officialDocumentVersionCount,
+              approvedAmendmentCount: rebuild.approvedAmendmentCount,
+              embeddingIdentity: rebuild.embeddingIdentity,
+            },
+          })
+          .onConflictDoNothing();
+
+        await tx
+          .update(aiRuns)
+          .set({
+            status: "succeeded",
+            provider: rebuild.embeddingIdentity.provider,
+            model: rebuild.embeddingIdentity.model,
+            runtimeVersion: rebuild.embeddingIdentity.modelDigest,
+            isMock: rebuild.embeddingIdentity.isMock,
+            schemaVersion: "1.0",
+            errorCode: null,
+            errorMessage: null,
+            completedAt: sql`now()`,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(aiRuns.id, run.id));
+
+        await tx
+          .update(backgroundJobs)
+          .set({
+            status: "completed",
+            leaseToken: null,
+            leaseOwner: null,
+            leaseExpiresAt: null,
+            lastError: null,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(backgroundJobs.id, job.id));
+
+        await tx
+          .insert(aiRunEvents)
+          .values({
+            runId: run.id,
+            retryEpoch: input.retryEpoch,
+            attemptNumber: claimed.attemptNumber,
+            seq: 900,
+            eventDedupeKey: `e${input.retryEpoch}:a${claimed.attemptNumber}:run_succeeded`,
+            event: "run_succeeded",
+            payload: {
+              manifestId: rebuild.manifestId,
+              activeGeneration: rebuild.activeGeneration,
+              chunkCount: rebuild.chunkCount,
+              embeddingIdentity: rebuild.embeddingIdentity,
+            },
+          })
+          .onConflictDoNothing();
+
+        await logAuditEvent(tx, {
+          actorId: run.requestedBy,
+          action: "ai_run_lifecycle",
+          targetType: "ai_run",
+          targetId: run.id,
+          metadata: {
+            lifecycle: "succeeded",
+            workflow: run.workflow,
+            retryEpoch: input.retryEpoch,
+            attemptNumber: claimed.attemptNumber,
+            activeGeneration: rebuild.activeGeneration,
+            chunkCount: rebuild.chunkCount,
+            provider: rebuild.embeddingIdentity.provider,
+            model: rebuild.embeddingIdentity.model,
+            isMock: rebuild.embeddingIdentity.isMock,
+          },
+        });
+      });
+
+      return { outcome: "completed", status: "succeeded" };
+    } catch (error) {
+      if (error instanceof LeaseLostError || leaseLost) {
+        return { outcome: "lease_lost" };
+      }
+
+      if (error instanceof AiEngineRequestError && error.code === "AI_DISABLED") {
+        const released = await releaseLeaseForAiDisabled(deps.db, {
+          jobId: claimed.jobId,
+          runId: claimed.run.id,
+          retryEpoch: input.retryEpoch,
+          attemptNumber: claimed.attemptNumber,
+          leaseToken,
+        });
+        return released
+          ? { outcome: "deferred_ai_disabled", status: "queued" }
+          : { outcome: "lease_lost" };
+      }
+
+      const errorCode =
+        error instanceof AiEngineRequestError ? error.code : "INDEX_REBUILD_FAILED";
+      const errorMessage =
+        error instanceof AiEngineRequestError
+          ? error.message
+          : error instanceof Error
+            ? error.message.slice(0, 500)
+            : "Une erreur technique est survenue pendant la réindexation.";
+      const retryable = error instanceof AiEngineRequestError ? error.retryable : true;
+
+      const recovery = await deps.db.transaction(async (tx) => {
+        const [job] = await tx
+          .select()
+          .from(backgroundJobs)
+          .where(eq(backgroundJobs.id, claimed.jobId))
+          .for("update");
+        if (!job || job.status !== "running" || job.leaseToken !== leaseToken) {
+          return "lease_lost" as const;
+        }
+        const [run] = await tx
+          .select()
+          .from(aiRuns)
+          .where(eq(aiRuns.id, claimed.run.id))
+          .for("update");
+        if (!run || run.status !== "running" || run.retryEpoch !== input.retryEpoch) {
+          return "lease_lost" as const;
+        }
+
+        if (retryable && job.attempts < job.maxAttempts) {
+          const nextDispatchSeq = job.dispatchSeq + 1;
+          const backoffSeconds = Math.min(30, 2 ** job.attempts);
+          await tx
+            .update(backgroundJobs)
+            .set({
+              status: "queued",
+              dispatchSeq: nextDispatchSeq,
+              leaseToken: null,
+              leaseOwner: null,
+              leaseExpiresAt: null,
+              lastError: errorCode,
+              updatedAt: sql`now()`,
+            })
+            .where(eq(backgroundJobs.id, job.id));
+
+          await tx
+            .update(aiRuns)
+            .set({ status: "queued", updatedAt: sql`now()` })
+            .where(eq(aiRuns.id, run.id));
+
+          await tx
+            .insert(jobOutbox)
+            .values({
+              backgroundJobId: job.id,
+              runId: run.id,
+              retryEpoch: input.retryEpoch,
+              dispatchSeq: nextDispatchSeq,
+              queueName: "ai-runs",
+              jobName: job.jobType,
+              bullmqJobId: buildBullMqJobId(run.id, input.retryEpoch, nextDispatchSeq),
+              payloadJson: job.payloadJson,
+              status: "pending",
+              nextAttemptAt: sql`now() + make_interval(secs => ${backoffSeconds})`,
+            })
+            .onConflictDoNothing();
+
+          return "requeued" as const;
+        }
+
+        await tx
+          .update(backgroundJobs)
+          .set({
+            status: "failed",
+            leaseToken: null,
+            leaseOwner: null,
+            leaseExpiresAt: null,
+            lastError: errorCode,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(backgroundJobs.id, job.id));
+
+        await tx
+          .update(aiRuns)
+          .set({
+            status: "failed",
+            errorCode,
+            errorMessage,
+            completedAt: sql`now()`,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(aiRuns.id, run.id));
+
+        await logAuditEvent(tx, {
+          actorId: run.requestedBy,
+          action: "ai_run_lifecycle",
+          targetType: "ai_run",
+          targetId: run.id,
+          metadata: {
+            lifecycle: "failed",
+            workflow: run.workflow,
+            errorCode,
+            retryEpoch: input.retryEpoch,
+            attempts: job.attempts,
+          },
+        });
+
+        return "failed" as const;
+      });
+
+      if (recovery === "lease_lost") return { outcome: "lease_lost" };
+      if (recovery === "requeued") return { outcome: "requeued_for_retry", status: "queued" };
+      return { outcome: "failed", status: "failed" };
+    } finally {
+      clearInterval(heartbeat);
+    }
   }
 
   // 3. Load authorized sources and latest durably committed checkpoint for (run_id, retry_epoch).

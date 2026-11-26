@@ -233,11 +233,17 @@ export function AiRunDetailDrawer({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] text-text-secondary">
                         <span>
-                          {src.originalFilename ?? src.documentVersionId.slice(0, 8)}
+                          {src.originalFilename ??
+                            (src.documentVersionId
+                              ? src.documentVersionId.slice(0, 8)
+                              : src.amendmentId
+                                ? `Amendement ${src.amendmentId.slice(0, 8)}`
+                                : "Source")}
                           {src.versionNumber ? ` · v${src.versionNumber}` : ""}
                         </span>
                         <span>
-                          {src.pageNumber ? `page ${src.pageNumber}` : src.section ?? "—"}
+                          {src.location ??
+                            (src.pageNumber ? `page ${src.pageNumber}` : src.section ?? "—")}
                         </span>
                       </div>
                       <p className="text-text-primary">{src.claim}</p>

@@ -532,7 +532,7 @@ export async function getAiRunDetail(
         versionNumber: sourceDocumentVersions.versionNumber,
       })
       .from(aiRunSources)
-      .innerJoin(
+      .leftJoin(
         sourceDocumentVersions,
         eq(aiRunSources.documentVersionId, sourceDocumentVersions.id),
       )
@@ -559,10 +559,15 @@ export async function getAiRunDetail(
     id: entry.source.id,
     retryEpoch: entry.source.retryEpoch,
     documentVersionId: entry.source.documentVersionId,
-    documentId: entry.documentId,
-    originalFilename: entry.originalFilename,
-    versionNumber: entry.versionNumber,
+    documentId: entry.documentId ?? undefined,
+    originalFilename: entry.originalFilename ?? null,
+    versionNumber: entry.versionNumber ?? undefined,
     chunkId: entry.source.chunkId,
+    origin: entry.source.origin ?? null,
+    documentCategory: entry.source.documentCategory ?? null,
+    amendmentId: entry.source.amendmentId ?? null,
+    location: entry.source.location ?? null,
+    chunkContentSha256: entry.source.chunkContentSha256 ?? null,
     pageNumber: entry.source.pageNumber,
     section: entry.source.section,
     claim: entry.source.claim,
