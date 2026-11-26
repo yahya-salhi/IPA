@@ -5,6 +5,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..config import EngineSettings
 from .base import (
+    EmbeddingResult,
     GenerateOptions,
     Message,
     ProviderError,
@@ -47,6 +48,10 @@ class OllamaProvider:
     @property
     def model_name(self) -> str:
         return self._model
+
+    @property
+    def embedding_model_name(self) -> str:
+        return self._embed_model
 
     @property
     def is_mock(self) -> bool:
@@ -111,6 +116,49 @@ class OllamaProvider:
                 )
             result.append([float(v) for v in vector])
         return result
+
+    async def embed_with_metadata(self, texts: list[str]) -> EmbeddingResult:
+        if not texts:
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_REQUEST",
+                "Au moins un texte est requis pour le calcul d'embeddings.",
+            )
+        vectors = await self.embed_documents(texts)
+        dimensions = len(vectors[0]) if vectors else 0
+        if dimensions <= 0 or any(len(vec) != dimensions for vec in vectors):
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "Dimensions de vecteurs d'embedding incohérentes retournées par Ollama.",
+            )
+        digest = await self._resolve_embedding_digest()
+        return EmbeddingResult(
+            provider=self.provider_name,
+            model=self._embed_model,
+            model_digest=digest,
+            dimensions=dimensions,
+            is_mock=False,
+            vectors=vectors,
+        )
+
+    async def _resolve_embedding_digest(self) -> str | None:
+        try:
+            body = await self._get_json("/api/tags", timeout=self._health_timeout)
+        except (ProviderTimeoutError, ProviderUnavailableError, ProviderError):
+            return None
+        models_raw = body.get("models")
+        if not isinstance(models_raw, list):
+            return None
+        candidates = {self._embed_model}
+        if ":" not in self._embed_model:
+            candidates.add(f"{self._embed_model}:latest")
+        for entry in models_raw:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            digest = entry.get("digest")
+            if isinstance(name, str) and name in candidates and isinstance(digest, str) and digest:
+                return digest
+        return None
 
     async def health_check(self) -> ProviderHealth:
         try:

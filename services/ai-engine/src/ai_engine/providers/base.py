@@ -32,6 +32,19 @@ class ProviderHealth(BaseModel):
     detail: str | None = None
 
 
+class EmbeddingResult(BaseModel):
+    """Embeddings paired with their authoritative 5-tuple identity (Spec4 Decision E)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    model_digest: str | None = None
+    dimensions: int = Field(gt=0)
+    is_mock: bool
+    vectors: list[list[float]]
+
+
 class ProviderError(RuntimeError):
     """Base typed error for provider invocation failures."""
 
@@ -77,6 +90,9 @@ class Provider(Protocol):
     def model_name(self) -> str: ...
 
     @property
+    def embedding_model_name(self) -> str: ...
+
+    @property
     def is_mock(self) -> bool: ...
 
     async def generate_text(
@@ -95,5 +111,7 @@ class Provider(Protocol):
     ) -> ModelT: ...
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+    async def embed_with_metadata(self, texts: list[str]) -> EmbeddingResult: ...
 
     async def health_check(self) -> ProviderHealth: ...

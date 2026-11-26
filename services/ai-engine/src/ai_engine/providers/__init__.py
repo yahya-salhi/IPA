@@ -1,5 +1,6 @@
 from ..config import EngineSettings
 from .base import (
+    EmbeddingResult,
     GenerateOptions,
     Message,
     Provider,
@@ -25,6 +26,7 @@ def build_provider(settings: EngineSettings) -> Provider | None:
 
 
 __all__ = [
+    "EmbeddingResult",
     "GenerateOptions",
     "Message",
     "MockProvider",

@@ -1,10 +1,13 @@
 import hashlib
 import json
+import re
+import unicodedata
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from .base import (
+    EmbeddingResult,
     GenerateOptions,
     Message,
     ProviderHealth,
@@ -14,6 +17,94 @@ from .base import (
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 MOCK_MODEL_ID = "mock-deterministic-v1"
+MOCK_EMBEDDING_MODEL_ID = "mock-feature-hash-128-v1"
+MOCK_EMBEDDING_DIMENSIONS = 128
+
+_FRENCH_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "le",
+        "la",
+        "les",
+        "de",
+        "du",
+        "des",
+        "un",
+        "une",
+        "et",
+        "ou",
+        "en",
+        "au",
+        "aux",
+        "a",
+        "pour",
+        "par",
+        "sur",
+        "dans",
+        "avec",
+        "est",
+        "sont",
+        "ce",
+        "cette",
+        "ces",
+        "qui",
+        "que",
+        "ne",
+        "pas",
+        "plus",
+        "se",
+        "sa",
+        "son",
+        "ses",
+        "d",
+        "l",
+    }
+)
+_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+_CODE_TOKEN_RE = re.compile(r"^(?=.*[a-z])(?=.*\d)[a-z0-9._-]+$")
+
+
+def _normalize_for_hashing(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return stripped.lower()
+
+
+def _signed_feature_hash_vector(text: str, dimensions: int = MOCK_EMBEDDING_DIMENSIONS) -> list[float]:
+    """Deterministic 128-dim signed feature-hashing vector (word + char-trigram).
+
+    IMPORTANT: Intended exclusively for deterministic offline retrieval-mechanics
+    testing — NEVER a substitute for real semantic embedding quality evaluation.
+    """
+    acc = [0.0] * dimensions
+    normalized = _normalize_for_hashing(text)
+    tokens = _TOKEN_RE.findall(normalized)
+
+    for token in tokens:
+        if len(token) < 2 or token in _FRENCH_STOPWORDS:
+            continue
+        weight = 2.0 if _CODE_TOKEN_RE.match(token) else 1.2
+        _accumulate_feature(acc, f"w:{token}", weight, dimensions)
+        if len(token) >= 3:
+            padded = f"<{token}>"
+            for idx in range(len(padded) - 2):
+                _accumulate_feature(acc, f"g:{padded[idx : idx + 3]}", 0.35, dimensions)
+
+    norm = sum(v * v for v in acc) ** 0.5
+    if norm == 0.0:
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        for idx in range(dimensions):
+            byte_val = digest[idx % len(digest)]
+            acc[idx] = 1.0 if (byte_val & 1) == 0 else -1.0
+        norm = sum(v * v for v in acc) ** 0.5 or 1.0
+
+    return [round(v / norm, 6) for v in acc]
+
+
+def _accumulate_feature(acc: list[float], feature: str, weight: float, dimensions: int) -> None:
+    digest = hashlib.sha256(feature.encode("utf-8")).digest()
+    bucket = int.from_bytes(digest[:4], "big") % dimensions
+    sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+    acc[bucket] += sign * weight
 
 
 class MockProvider:
@@ -33,6 +124,10 @@ class MockProvider:
     @property
     def model_name(self) -> str:
         return MOCK_MODEL_ID
+
+    @property
+    def embedding_model_name(self) -> str:
+        return MOCK_EMBEDDING_MODEL_ID
 
     @property
     def is_mock(self) -> bool:
@@ -89,13 +184,19 @@ class MockProvider:
             ) from exc
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        vectors: list[list[float]] = []
-        for text in texts:
-            digest = hashlib.sha256(text.encode("utf-8")).digest()
-            raw = [float(b) / 255.0 for b in digest[:8]]
-            norm = sum(v * v for v in raw) ** 0.5 or 1.0
-            vectors.append([round(v / norm, 6) for v in raw])
-        return vectors
+        """Deterministic 128-dim signed feature hashing (offline retrieval mechanics only)."""
+        return [_signed_feature_hash_vector(text, MOCK_EMBEDDING_DIMENSIONS) for text in texts]
+
+    async def embed_with_metadata(self, texts: list[str]) -> EmbeddingResult:
+        vectors = await self.embed_documents(texts)
+        return EmbeddingResult(
+            provider=self.provider_name,
+            model=self.embedding_model_name,
+            model_digest=None,
+            dimensions=MOCK_EMBEDDING_DIMENSIONS,
+            is_mock=True,
+            vectors=vectors,
+        )
 
     async def health_check(self) -> ProviderHealth:
         return ProviderHealth(

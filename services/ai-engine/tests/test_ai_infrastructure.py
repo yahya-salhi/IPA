@@ -178,7 +178,7 @@ async def test_mock_provider_implements_all_four_operations() -> None:
 
     embeddings = await provider.embed_documents(["maintenance", "reseau"])
     assert len(embeddings) == 2
-    assert len(embeddings[0]) == 8
+    assert len(embeddings[0]) == 128
     assert embeddings[0] != embeddings[1]
 
     health = await provider.health_check()

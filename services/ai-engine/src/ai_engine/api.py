@@ -4,13 +4,40 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .config import EngineSettings
 from .errors import PageCountExceededError, UnsupportedSourceError
 from .models import ParsedDocument
 from .parsers import parse_document
-from .providers import Provider, build_provider
+from .providers import (
+    EmbeddingResult,
+    Provider,
+    ProviderError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    build_provider,
+)
 from .workflows import WorkflowExecuteRequest, stream_source_grounding_check
+
+
+class EmbedRequest(BaseModel):
+    """Credential-free embedding request contract for Node API/worker (Ticket 07)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    texts: list[str] = Field(min_length=1, max_length=128)
+
+    @field_validator("texts")
+    @classmethod
+    def validate_non_empty_texts(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in values:
+            stripped = item.strip()
+            if not stripped:
+                raise ValueError("Each text to embed must be non-empty.")
+            cleaned.append(stripped)
+        return cleaned
 
 
 async def parse_endpoint(
@@ -134,5 +161,36 @@ def create_app(
             stream_source_grounding_check(body, current_provider),
             media_type="application/x-ndjson",
         )
+
+    @api.post("/embeddings", response_model=EmbeddingResult)
+    async def create_embeddings(body: EmbedRequest) -> EmbeddingResult:
+        """Computes embeddings via the configured Provider with authoritative 5-tuple identity."""
+        current_settings: EngineSettings = api.state.settings
+        current_provider: Provider | None = api.state.provider
+        if not current_settings.ai_engine_enabled or current_provider is None:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "AI_DISABLED",
+                    "message": "Le moteur IA est désactivé par la configuration serveur.",
+                },
+            )
+        try:
+            return await current_provider.embed_with_metadata(body.texts)
+        except ProviderTimeoutError as exc:
+            raise HTTPException(
+                status_code=504,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
+        except ProviderUnavailableError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
+        except ProviderError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
 
     return api
