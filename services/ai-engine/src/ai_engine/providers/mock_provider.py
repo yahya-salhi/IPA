@@ -7,11 +7,18 @@ from typing import Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from .base import (
+    ClassificationResult,
     EmbeddingResult,
     GenerateOptions,
     Message,
+    ModelCapability,
+    ModelDescriptor,
     ProviderHealth,
+    ProviderLocality,
+    RerankCandidateResult,
+    RerankResult,
     StructuredOutputValidationError,
+    UnsupportedCapabilityError,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -114,8 +121,31 @@ class MockProvider:
     execution is never mistaken for genuine local-model output.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        model_id: str = MOCK_MODEL_ID,
+        embedding_model_id: str = MOCK_EMBEDDING_MODEL_ID,
+        capabilities: frozenset[ModelCapability] | None = None,
+        structured_fixtures: dict[str, BaseModel] | None = None,
+    ) -> None:
         self._repair_attempts: dict[str, int] = {}
+        self._model_id = model_id
+        self._embedding_model_id = embedding_model_id
+        self._capabilities: frozenset[ModelCapability] = (
+            capabilities
+            if capabilities is not None
+            else frozenset(
+                {
+                    ModelCapability.TEXT_GENERATION,
+                    ModelCapability.STRUCTURED_GENERATION,
+                    ModelCapability.EMBEDDINGS,
+                    ModelCapability.CLASSIFICATION,
+                    ModelCapability.RERANKING,
+                }
+            )
+        )
+        self._structured_fixtures: dict[str, BaseModel] = dict(structured_fixtures or {})
 
     @property
     def provider_name(self) -> str:
@@ -123,15 +153,45 @@ class MockProvider:
 
     @property
     def model_name(self) -> str:
-        return MOCK_MODEL_ID
+        return self._model_id
 
     @property
     def embedding_model_name(self) -> str:
-        return MOCK_EMBEDDING_MODEL_ID
+        return self._embedding_model_id
 
     @property
     def is_mock(self) -> bool:
         return True
+
+    @property
+    def locality(self) -> ProviderLocality:
+        return ProviderLocality.MOCK
+
+    @property
+    def capabilities(self) -> frozenset[ModelCapability]:
+        return self._capabilities
+
+    @property
+    def descriptor(self) -> ModelDescriptor:
+        return ModelDescriptor(
+            provider=self.provider_name,
+            model=self.model_name,
+            locality=self.locality,
+            capabilities=self._capabilities,
+            is_mock=True,
+            license_note="Deterministic offline test provider only.",
+        )
+
+    def supports(self, capability: ModelCapability) -> bool:
+        return capability in self._capabilities
+
+    def _assert_capability(self, capability: ModelCapability, model: str | None = None) -> None:
+        if not self.supports(capability):
+            raise UnsupportedCapabilityError(
+                provider=self.provider_name,
+                model=model or self.model_name,
+                capability=capability,
+            )
 
     async def generate_text(
         self,
@@ -139,6 +199,7 @@ class MockProvider:
         messages: list[Message],
         options: GenerateOptions | None = None,
     ) -> str:
+        self._assert_capability(ModelCapability.TEXT_GENERATION)
         _ = (system, options)
         last_user = next((m.content for m in reversed(messages) if m.role == "user"), "")
         return f"[MOCK] Réponse déterministe générée ({len(last_user)} caractères reçus)."
@@ -150,6 +211,7 @@ class MockProvider:
         messages: list[Message],
         options: GenerateOptions | None = None,
     ) -> ModelT:
+        self._assert_capability(ModelCapability.STRUCTURED_GENERATION)
         _ = system
         opts = options or GenerateOptions()
         scenario = (opts.mock_scenario or "valid").strip().lower()
@@ -173,6 +235,17 @@ class MockProvider:
                 validation_error="Unrecoverable schema mismatch in deterministic mock scenario",
             )
 
+        fixture = self._structured_fixtures.get(output_model.__name__)
+        if fixture is not None:
+            raw_fixture = fixture.model_dump_json()
+            try:
+                return output_model.model_validate_json(raw_fixture)
+            except ValidationError as exc:
+                raise StructuredOutputValidationError(
+                    raw_output=raw_fixture,
+                    validation_error=str(exc),
+                ) from exc
+
         payload = self._build_diagnostic_payload(scenario, hints)
         raw_json = json.dumps(payload, ensure_ascii=False)
         try:
@@ -185,9 +258,11 @@ class MockProvider:
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Deterministic 128-dim signed feature hashing (offline retrieval mechanics only)."""
+        self._assert_capability(ModelCapability.EMBEDDINGS, model=self.embedding_model_name)
         return [_signed_feature_hash_vector(text, MOCK_EMBEDDING_DIMENSIONS) for text in texts]
 
     async def embed_with_metadata(self, texts: list[str]) -> EmbeddingResult:
+        self._assert_capability(ModelCapability.EMBEDDINGS, model=self.embedding_model_name)
         vectors = await self.embed_documents(texts)
         return EmbeddingResult(
             provider=self.provider_name,
@@ -198,12 +273,66 @@ class MockProvider:
             vectors=vectors,
         )
 
+    async def classify(
+        self,
+        text: str,
+        labels: list[str],
+        *,
+        system: str | None = None,
+    ) -> ClassificationResult:
+        self._assert_capability(ModelCapability.CLASSIFICATION)
+        _ = system
+        if not labels:
+            raise ValueError("labels must be non-empty for classification.")
+        text_vec = _signed_feature_hash_vector(text, MOCK_EMBEDDING_DIMENSIONS)
+        best_label = labels[0]
+        best_score = -2.0
+        for label in labels:
+            label_vec = _signed_feature_hash_vector(label, MOCK_EMBEDDING_DIMENSIONS)
+            score = sum(a * b for a, b in zip(text_vec, label_vec, strict=True))
+            if score > best_score:
+                best_score = score
+                best_label = label
+        return ClassificationResult(
+            label=best_label,
+            rationale="Classification déterministe simulée (MockProvider).",
+            provider=self.provider_name,
+            model=self.model_name,
+            is_mock=True,
+        )
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        top_n: int | None = None,
+    ) -> RerankResult:
+        self._assert_capability(ModelCapability.RERANKING)
+        q_vec = _signed_feature_hash_vector(query, MOCK_EMBEDDING_DIMENSIONS)
+        scored: list[RerankCandidateResult] = []
+        for idx, doc in enumerate(documents):
+            d_vec = _signed_feature_hash_vector(doc, MOCK_EMBEDDING_DIMENSIONS)
+            score = round(sum(a * b for a, b in zip(q_vec, d_vec, strict=True)), 6)
+            scored.append(RerankCandidateResult(index=idx, score=score))
+        scored.sort(key=lambda r: (-r.score, r.index))
+        if top_n is not None:
+            scored = scored[: max(0, top_n)]
+        return RerankResult(
+            results=scored,
+            provider=self.provider_name,
+            model=self.model_name,
+            is_mock=True,
+        )
+
     async def health_check(self) -> ProviderHealth:
         return ProviderHealth(
             healthy=True,
             provider=self.provider_name,
             model=self.model_name,
             is_mock=True,
+            locality=self.locality,
+            capabilities=sorted(self._capabilities, key=lambda c: c.value),
             runtime_version="mock-1.0",
             detail="Fournisseur déterministe simulé (développement/tests uniquement).",
         )

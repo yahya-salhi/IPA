@@ -1,45 +1,90 @@
 from typing import Any, TypeVar
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..config import EngineSettings
 from .base import (
+    ClassificationResult,
     EmbeddingResult,
     GenerateOptions,
     Message,
+    ModelCapability,
+    ModelDescriptor,
     ProviderError,
     ProviderHealth,
+    ProviderLocality,
     ProviderTimeoutError,
     ProviderUnavailableError,
+    RerankResult,
     StructuredOutputValidationError,
+    UnsupportedCapabilityError,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
-class OllamaProvider:
-    """Local Ollama adapter implementing the Provider protocol (spec4 §11.2, D-17).
+class _OllamaClassificationEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    Never hardcodes model names and never silently falls back to MockProvider.
+    label: str = Field(min_length=1)
+    rationale: str | None = None
+
+
+class OllamaProvider:
+    """Local Ollama inference runtime adapter implementing the Provider protocol.
+
+    Note: Ollama is a local inference runtime (serving open-weight models such as
+    Qwen, Gemma, Llama, or Mistral) — never a model family. Model IDs come strictly
+    from configuration, never hardcoded defaults, and never silently fall back to MockProvider.
     """
 
     def __init__(
         self,
         settings: EngineSettings,
         *,
+        model_override: str | None = None,
+        embedding_model_override: str | None = None,
+        declared_capabilities: frozenset[ModelCapability] | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        if not settings.ollama_base_url or not settings.ollama_model or not settings.embedding_model:
+        base_url = (settings.ollama_base_url or "").strip()
+        model = (model_override if model_override is not None else settings.ollama_model or "").strip()
+        embed_model = (
+            embedding_model_override
+            if embedding_model_override is not None
+            else settings.embedding_model or ""
+        ).strip()
+
+        if not base_url:
+            raise ValueError("OllamaProvider requires OLLAMA_BASE_URL.")
+        if not model and not embed_model:
             raise ValueError(
-                "OllamaProvider requires OLLAMA_BASE_URL, OLLAMA_MODEL, and EMBEDDING_MODEL."
+                "OllamaProvider requires at least one configured model (OLLAMA_MODEL or EMBEDDING_MODEL)."
             )
-        self._base_url = settings.ollama_base_url.rstrip("/")
-        self._model = settings.ollama_model
-        self._embed_model = settings.embedding_model
+
+        self._base_url = base_url.rstrip("/")
+        self._model = model
+        self._embed_model = embed_model
         self._timeout = settings.provider_timeout_seconds
         self._health_timeout = settings.provider_health_timeout_seconds
         self._client = client
+
+        if declared_capabilities is not None:
+            self._capabilities = declared_capabilities
+        else:
+            caps: set[ModelCapability] = set()
+            if self._model:
+                caps.update(
+                    {
+                        ModelCapability.TEXT_GENERATION,
+                        ModelCapability.STRUCTURED_GENERATION,
+                        ModelCapability.CLASSIFICATION,
+                    }
+                )
+            if self._embed_model:
+                caps.add(ModelCapability.EMBEDDINGS)
+            self._capabilities = frozenset(caps)
 
     @property
     def provider_name(self) -> str:
@@ -47,7 +92,7 @@ class OllamaProvider:
 
     @property
     def model_name(self) -> str:
-        return self._model
+        return self._model or self._embed_model
 
     @property
     def embedding_model_name(self) -> str:
@@ -57,16 +102,46 @@ class OllamaProvider:
     def is_mock(self) -> bool:
         return False
 
+    @property
+    def locality(self) -> ProviderLocality:
+        return ProviderLocality.LOCAL
+
+    @property
+    def capabilities(self) -> frozenset[ModelCapability]:
+        return self._capabilities
+
+    @property
+    def descriptor(self) -> ModelDescriptor:
+        return ModelDescriptor(
+            provider=self.provider_name,
+            model=self.model_name,
+            locality=self.locality,
+            capabilities=self._capabilities,
+            is_mock=False,
+            license_note="Local Ollama runtime; model license follows the configured open-weight model.",
+        )
+
+    def supports(self, capability: ModelCapability) -> bool:
+        return capability in self._capabilities
+
+    def _assert_capability(self, capability: ModelCapability, model: str | None = None) -> None:
+        if not self.supports(capability):
+            raise UnsupportedCapabilityError(
+                provider=self.provider_name,
+                model=model or self.model_name,
+                capability=capability,
+            )
+
     async def generate_text(
         self,
         system: str,
         messages: list[Message],
         options: GenerateOptions | None = None,
     ) -> str:
+        self._assert_capability(ModelCapability.TEXT_GENERATION)
         payload = self._build_chat_payload(system=system, messages=messages, options=options)
         body = await self._post_json("/api/chat", payload, timeout=self._timeout)
-        content = self._extract_message_content(body)
-        return content
+        return self._extract_message_content(body)
 
     async def generate_structured(
         self,
@@ -75,6 +150,7 @@ class OllamaProvider:
         messages: list[Message],
         options: GenerateOptions | None = None,
     ) -> ModelT:
+        self._assert_capability(ModelCapability.STRUCTURED_GENERATION)
         payload = self._build_chat_payload(
             system=system,
             messages=messages,
@@ -92,6 +168,7 @@ class OllamaProvider:
             ) from exc
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self._assert_capability(ModelCapability.EMBEDDINGS, model=self._embed_model or self.model_name)
         if not texts:
             return []
         payload: dict[str, Any] = {
@@ -118,6 +195,7 @@ class OllamaProvider:
         return result
 
     async def embed_with_metadata(self, texts: list[str]) -> EmbeddingResult:
+        self._assert_capability(ModelCapability.EMBEDDINGS, model=self._embed_model or self.model_name)
         if not texts:
             raise ProviderError(
                 "AI_PROVIDER_INVALID_REQUEST",
@@ -138,6 +216,53 @@ class OllamaProvider:
             dimensions=dimensions,
             is_mock=False,
             vectors=vectors,
+        )
+
+    async def classify(
+        self,
+        text: str,
+        labels: list[str],
+        *,
+        system: str | None = None,
+    ) -> ClassificationResult:
+        self._assert_capability(ModelCapability.CLASSIFICATION)
+        if not labels:
+            raise ValueError("labels must be non-empty for classification.")
+        sys_prompt = (
+            system
+            or "Classe strictement le texte fourni dans l'une des étiquettes autorisées et retourne un JSON conforme."
+        )
+        user_msg = f"Étiquettes autorisées : {', '.join(labels)}\n\nTexte :\n{text}"
+        parsed = await self.generate_structured(
+            _OllamaClassificationEnvelope,
+            sys_prompt,
+            [Message(role="user", content=user_msg)],
+        )
+        if parsed.label not in labels:
+            raise StructuredOutputValidationError(
+                raw_output=parsed.model_dump_json(),
+                validation_error=f"Classification label '{parsed.label}' not in allowed labels {labels}.",
+            )
+        return ClassificationResult(
+            label=parsed.label,
+            rationale=parsed.rationale,
+            provider=self.provider_name,
+            model=self.model_name,
+            is_mock=False,
+        )
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        top_n: int | None = None,
+    ) -> RerankResult:
+        _ = (query, documents, top_n)
+        raise UnsupportedCapabilityError(
+            provider=self.provider_name,
+            model=self.model_name,
+            capability=ModelCapability.RERANKING,
         )
 
     async def _resolve_embedding_digest(self) -> str | None:
@@ -169,6 +294,8 @@ class OllamaProvider:
                 provider=self.provider_name,
                 model=self.model_name,
                 is_mock=False,
+                locality=self.locality,
+                capabilities=sorted(self._capabilities, key=lambda c: c.value),
                 detail="Runtime local Ollama inaccessible.",
             )
 
@@ -180,9 +307,9 @@ class OllamaProvider:
                     installed.add(entry["name"])
 
         missing: list[str] = []
-        if not self._model_present(self._model, installed):
+        if self._model and not self._model_present(self._model, installed):
             missing.append("generation_model")
-        if not self._model_present(self._embed_model, installed):
+        if self._embed_model and not self._model_present(self._embed_model, installed):
             missing.append("embedding_model")
 
         if missing:
@@ -191,6 +318,8 @@ class OllamaProvider:
                 provider=self.provider_name,
                 model=self.model_name,
                 is_mock=False,
+                locality=self.locality,
+                capabilities=sorted(self._capabilities, key=lambda c: c.value),
                 detail="Un ou plusieurs modèles configurés sont absents du runtime local.",
             )
 
@@ -199,6 +328,8 @@ class OllamaProvider:
             provider=self.provider_name,
             model=self.model_name,
             is_mock=False,
+            locality=self.locality,
+            capabilities=sorted(self._capabilities, key=lambda c: c.value),
             detail="Runtime local Ollama opérationnel.",
         )
 

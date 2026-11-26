@@ -1,41 +1,63 @@
 from ..config import EngineSettings
+from .anthropic_adapter import AnthropicProvider
 from .base import (
+    ClassificationResult,
     EmbeddingResult,
     GenerateOptions,
     Message,
+    ModelCapability,
+    ModelDescriptor,
     Provider,
+    ProviderAuthenticationError,
+    ProviderConfigurationError,
     ProviderError,
     ProviderHealth,
+    ProviderLocality,
     ProviderTimeoutError,
     ProviderUnavailableError,
+    RerankCandidateResult,
+    RerankResult,
     StructuredOutputValidationError,
+    UnsupportedCapabilityError,
 )
+from .gemini_adapter import GeminiProvider
 from .mock_provider import MockProvider
 from .ollama_adapter import OllamaProvider
+from .openai_adapter import OpenAIProvider
+from .registry import ProviderRegistry, build_provider_registry
 
 
 def build_provider(settings: EngineSettings) -> Provider | None:
-    """Instantiates the configured provider without silent fallback (D-17)."""
-    if not settings.ai_engine_enabled:
-        return None
-    if settings.ai_provider == "mock":
-        return MockProvider()
-    if settings.ai_provider == "ollama":
-        return OllamaProvider(settings)
-    raise ValueError(f"Unsupported AI_PROVIDER: {settings.ai_provider!r}")
+    """Backward-compatible helper returning the primary configured Provider (D-17)."""
+    registry = build_provider_registry(settings)
+    return registry.primary if registry is not None else None
 
 
 __all__ = [
+    "AnthropicProvider",
+    "ClassificationResult",
     "EmbeddingResult",
+    "GeminiProvider",
     "GenerateOptions",
     "Message",
     "MockProvider",
+    "ModelCapability",
+    "ModelDescriptor",
     "OllamaProvider",
+    "OpenAIProvider",
     "Provider",
+    "ProviderAuthenticationError",
+    "ProviderConfigurationError",
     "ProviderError",
     "ProviderHealth",
+    "ProviderLocality",
+    "ProviderRegistry",
     "ProviderTimeoutError",
     "ProviderUnavailableError",
+    "RerankCandidateResult",
+    "RerankResult",
     "StructuredOutputValidationError",
+    "UnsupportedCapabilityError",
     "build_provider",
+    "build_provider_registry",
 ]

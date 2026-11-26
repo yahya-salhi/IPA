@@ -12,11 +12,15 @@ from .models import ParsedDocument
 from .parsers import parse_document
 from .providers import (
     EmbeddingResult,
+    ModelCapability,
     Provider,
+    ProviderAuthenticationError,
     ProviderError,
+    ProviderRegistry,
     ProviderTimeoutError,
     ProviderUnavailableError,
-    build_provider,
+    UnsupportedCapabilityError,
+    build_provider_registry,
 )
 from .workflows import WorkflowExecuteRequest, stream_source_grounding_check
 
@@ -70,28 +74,34 @@ def create_app(
     *,
     settings: EngineSettings | None = None,
     provider: Provider | None = None,
+    registry: ProviderRegistry | None = None,
 ) -> FastAPI:
     try:
         resolved_settings = settings if settings is not None else EngineSettings()
     except ValueError as exc:
         raise RuntimeError(f"Invalid AI engine configuration: {exc}") from exc
 
-    resolved_provider: Provider | None = (
-        provider if provider is not None else build_provider(resolved_settings)
-    )
+    resolved_registry: ProviderRegistry | None
+    if registry is not None:
+        resolved_registry = registry
+    elif provider is not None:
+        resolved_registry = ProviderRegistry.from_single_provider(provider)
+    else:
+        resolved_registry = build_provider_registry(resolved_settings)
 
     api = FastAPI(title="IPA AI Engine", version="0.0.0")
     api.state.settings = resolved_settings
-    api.state.provider = resolved_provider
+    api.state.registry = resolved_registry
+    api.state.provider = resolved_registry.primary if resolved_registry is not None else None
 
     api.post("/parse")(parse_endpoint)
 
     @api.get("/health")
     async def health() -> dict[str, Any]:
-        """Reports liveness, engine kill-switch state, and provider health separately (D-17)."""
+        """Reports liveness, engine kill-switch state, provider health, and capability bindings (zero secrets)."""
         current_settings: EngineSettings = api.state.settings
-        current_provider: Provider | None = api.state.provider
-        if not current_settings.ai_engine_enabled:
+        current_registry: ProviderRegistry | None = api.state.registry
+        if not current_settings.ai_engine_enabled or current_registry is None:
             return {
                 "status": "ok",
                 "ai_engine_enabled": False,
@@ -103,10 +113,10 @@ def create_app(
                     "runtime_version": None,
                     "detail": "Moteur IA désactivé par la configuration serveur.",
                 },
+                "capabilities": {},
             }
 
-        assert current_provider is not None
-        p_health = await current_provider.health_check()
+        p_health = await current_registry.primary.health_check()
         return {
             "status": "ok",
             "ai_engine_enabled": True,
@@ -118,14 +128,15 @@ def create_app(
                 "runtime_version": p_health.runtime_version,
                 "detail": p_health.detail,
             },
+            "capabilities": current_registry.describe_capabilities(),
         }
 
     @api.post("/workflows/execute")
     async def execute_workflow(body: WorkflowExecuteRequest) -> StreamingResponse:
-        """Executes a bounded workflow and streams typed NDJSON checkpoints/events/result."""
+        """Executes a bounded workflow through the capability registry and streams NDJSON."""
         current_settings: EngineSettings = api.state.settings
-        current_provider: Provider | None = api.state.provider
-        if not current_settings.ai_engine_enabled or current_provider is None:
+        current_registry: ProviderRegistry | None = api.state.registry
+        if not current_settings.ai_engine_enabled or current_registry is None:
             raise HTTPException(
                 status_code=503,
                 detail={
@@ -134,8 +145,16 @@ def create_app(
                 },
             )
 
+        try:
+            structured_provider = current_registry.require(ModelCapability.STRUCTURED_GENERATION)
+        except UnsupportedCapabilityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
+
         if body.mock_scenario is not None and (
-            current_settings.ai_environment == "production" or not current_provider.is_mock
+            current_settings.ai_environment == "production" or not structured_provider.is_mock
         ):
             raise HTTPException(
                 status_code=400,
@@ -145,29 +164,29 @@ def create_app(
                 },
             )
 
-        if not current_provider.is_mock:
-            p_health = await current_provider.health_check()
+        if not structured_provider.is_mock:
+            p_health = await structured_provider.health_check()
             if not p_health.healthy:
                 raise HTTPException(
                     status_code=503,
                     detail={
                         "code": "AI_PROVIDER_UNAVAILABLE",
                         "message": p_health.detail
-                        or "Le fournisseur d'inférence local est indisponible.",
+                        or "Le fournisseur d'inférence est indisponible.",
                     },
                 )
 
         return StreamingResponse(
-            stream_source_grounding_check(body, current_provider),
+            stream_source_grounding_check(body, structured_provider),
             media_type="application/x-ndjson",
         )
 
     @api.post("/embeddings", response_model=EmbeddingResult)
     async def create_embeddings(body: EmbedRequest) -> EmbeddingResult:
-        """Computes embeddings via the configured Provider with authoritative 5-tuple identity."""
+        """Computes embeddings via the capability-bound embedding Provider with 5-tuple identity."""
         current_settings: EngineSettings = api.state.settings
-        current_provider: Provider | None = api.state.provider
-        if not current_settings.ai_engine_enabled or current_provider is None:
+        current_registry: ProviderRegistry | None = api.state.registry
+        if not current_settings.ai_engine_enabled or current_registry is None:
             raise HTTPException(
                 status_code=503,
                 detail={
@@ -176,7 +195,18 @@ def create_app(
                 },
             )
         try:
-            return await current_provider.embed_with_metadata(body.texts)
+            embed_provider = current_registry.require(ModelCapability.EMBEDDINGS)
+            return await embed_provider.embed_with_metadata(body.texts)
+        except UnsupportedCapabilityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
+        except ProviderAuthenticationError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
         except ProviderTimeoutError as exc:
             raise HTTPException(
                 status_code=504,

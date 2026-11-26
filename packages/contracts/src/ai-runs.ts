@@ -14,7 +14,14 @@ export const AI_RUN_STATUSES = [
 export const aiRunStatusSchema = z.enum(AI_RUN_STATUSES);
 export type AiRunStatus = z.infer<typeof aiRunStatusSchema>;
 
-export const AI_PROVIDERS = ["mock", "ollama"] as const;
+export const AI_PROVIDERS = [
+  "mock",
+  "ollama",
+  "openai",
+  "gemini",
+  "anthropic",
+  "vllm",
+] as const;
 export const aiProviderSchema = z.enum(AI_PROVIDERS);
 export type AiProviderName = z.infer<typeof aiProviderSchema>;
 
