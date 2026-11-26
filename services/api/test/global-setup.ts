@@ -1,7 +1,7 @@
 import { execSync } from "node:child_process";
 import postgres from "postgres";
 import { applyMigrations } from "../scripts/migrate.js";
-import { TEST_DATABASE_URL } from "./test-env.js";
+import { TEST_DATABASE_URL, TEST_PG_PORT } from "./test-env.js";
 
 const CONTAINER_NAME = "ipa-test-pg";
 
@@ -12,7 +12,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     // container not present - fine
   }
   execSync(
-    `docker run --rm -d --name ${CONTAINER_NAME} -e POSTGRES_USER=ipa -e POSTGRES_PASSWORD=ipa -e POSTGRES_DB=ipa_test -p 127.0.0.1:55432:5432 postgres:17-alpine`,
+    `docker run --rm -d --name ${CONTAINER_NAME} -e POSTGRES_USER=ipa -e POSTGRES_PASSWORD=ipa -e POSTGRES_DB=ipa_test -p 127.0.0.1:${TEST_PG_PORT}:5432 pgvector/pgvector:0.8.0-pg17`,
   );
 
   const client = postgres(TEST_DATABASE_URL, { max: 1 });

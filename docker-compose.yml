@@ -1,12 +1,12 @@
-# IPA — local deployment stack (tickets 03–06).
-# PostgreSQL + Redis + Python AI engine + application API + dedicated Node AI worker + Formateur web.
+# IPA — local deployment stack (tickets 03–07).
+# PostgreSQL (pgvector) + Redis + Python AI engine + application API + dedicated Node AI worker + Formateur web.
 # Configuration comes from .env (copy .env.example and fill it in) — no secrets or hardcoded model IDs here.
 
 name: ipa
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:0.8.0-pg17
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
