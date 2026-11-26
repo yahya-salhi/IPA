@@ -20,6 +20,7 @@ export const AI_PROVIDERS = [
   "openai",
   "gemini",
   "anthropic",
+  "openrouter",
   "vllm",
 ] as const;
 export const aiProviderSchema = z.enum(AI_PROVIDERS);

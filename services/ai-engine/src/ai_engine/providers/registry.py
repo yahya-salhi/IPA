@@ -12,6 +12,7 @@ from .gemini_adapter import GeminiProvider
 from .mock_provider import MockProvider
 from .ollama_adapter import OllamaProvider
 from .openai_adapter import OpenAIProvider
+from .openrouter_adapter import OpenRouterProvider
 
 
 class ProviderRegistry:
@@ -73,12 +74,22 @@ class ProviderRegistry:
                 if capability == ModelCapability.EMBEDDINGS and provider.embedding_model_name
                 else provider.model_name
             )
-            summary[capability.value] = {
+            entry: dict[str, Any] = {
                 "provider": provider.provider_name,
                 "model": model_id,
                 "locality": provider.locality.value,
                 "is_mock": provider.is_mock,
             }
+            if isinstance(provider, OpenRouterProvider):
+                entry["gateway"] = True
+                entry["configured_model"] = (
+                    provider.embedding_model_name
+                    if capability == ModelCapability.EMBEDDINGS and provider.embedding_model_name
+                    else provider.configured_model_name
+                )
+                entry["allow_fallbacks"] = provider.allow_fallbacks
+                entry["data_collection"] = provider.data_collection
+            summary[capability.value] = entry
         return summary
 
 
@@ -131,6 +142,32 @@ def _instantiate_adapter(
             api_key=settings.anthropic_api_key,
             base_url=settings.anthropic_base_url,
             model=model_id,
+            timeout_seconds=settings.provider_timeout_seconds,
+            health_timeout_seconds=settings.provider_health_timeout_seconds,
+        )
+    if provider_name == "openrouter":
+        resolved_caps = capabilities
+        if resolved_caps is None:
+            raw_openrouter_caps = settings.parse_openrouter_capabilities()
+            if raw_openrouter_caps is not None:
+                parsed_caps = {ModelCapability(cap) for cap in raw_openrouter_caps}
+                if not embedding_model_id:
+                    parsed_caps.discard(ModelCapability.EMBEDDINGS)
+                if not model_id:
+                    parsed_caps.discard(ModelCapability.TEXT_GENERATION)
+                    parsed_caps.discard(ModelCapability.STRUCTURED_GENERATION)
+                    parsed_caps.discard(ModelCapability.CLASSIFICATION)
+                resolved_caps = frozenset(parsed_caps)
+        return OpenRouterProvider(
+            api_key=settings.openrouter_api_key,
+            base_url=settings.openrouter_base_url,
+            model=model_id,
+            embedding_model=embedding_model_id,
+            declared_capabilities=resolved_caps,
+            allow_fallbacks=settings.openrouter_allow_fallbacks,
+            data_collection=settings.openrouter_data_collection,
+            http_referer=settings.openrouter_http_referer,
+            app_title=settings.openrouter_app_title,
             timeout_seconds=settings.provider_timeout_seconds,
             health_timeout_seconds=settings.provider_health_timeout_seconds,
         )
@@ -213,11 +250,20 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
     if cls_provider.supports(ModelCapability.CLASSIFICATION):
         bindings[ModelCapability.CLASSIFICATION] = cls_provider
 
-    embed_provider_name = (
-        settings.ai_embedding_provider
-        if settings.ai_embedding_provider is not None
-        else (None if settings.ai_provider == "anthropic" else settings.ai_provider)
-    )
+    openrouter_caps = settings.parse_openrouter_capabilities()
+    if settings.ai_embedding_provider is not None:
+        embed_provider_name: str | None = settings.ai_embedding_provider
+    elif settings.ai_provider == "anthropic":
+        embed_provider_name = None
+    elif settings.ai_provider == "openrouter":
+        has_openrouter_embed = bool(settings.resolve_embedding_model("openrouter"))
+        openrouter_allows_embed = openrouter_caps is None or "embeddings" in openrouter_caps
+        embed_provider_name = (
+            "openrouter" if has_openrouter_embed and openrouter_allows_embed else None
+        )
+    else:
+        embed_provider_name = settings.ai_provider
+
     if embed_provider_name is not None:
         embed_model = settings.resolve_embedding_model(embed_provider_name)
         gen_model_for_embed = (

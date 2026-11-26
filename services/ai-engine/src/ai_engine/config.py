@@ -5,12 +5,16 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SUPPORTED_PROVIDERS: frozenset[str] = frozenset(
-    {"mock", "ollama", "openai", "gemini", "anthropic", "vllm"}
+    {"mock", "ollama", "openai", "gemini", "anthropic", "openrouter", "vllm"}
 )
-CLOUD_PROVIDERS: frozenset[str] = frozenset({"openai", "gemini", "anthropic"})
+CLOUD_PROVIDERS: frozenset[str] = frozenset({"openai", "gemini", "anthropic", "openrouter"})
+VALID_OPENROUTER_CAPABILITIES: frozenset[str] = frozenset(
+    {"text_generation", "structured_generation", "embeddings", "classification"}
+)
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
 def _validate_http_url(value: str | None, env_name: str) -> str:
@@ -86,6 +90,38 @@ class EngineSettings(BaseSettings):
     anthropic_base_url: str = Field(default=DEFAULT_ANTHROPIC_BASE_URL, alias="ANTHROPIC_BASE_URL")
     anthropic_model: str | None = Field(default=None, alias="ANTHROPIC_MODEL")
 
+    # OpenRouter cloud API gateway / aggregator (NOT a model family; server-side only).
+    openrouter_api_key: SecretStr | None = Field(default=None, alias="OPENROUTER_API_KEY")
+    openrouter_base_url: str = Field(
+        default=DEFAULT_OPENROUTER_BASE_URL,
+        alias="OPENROUTER_BASE_URL",
+    )
+    openrouter_model: str | None = Field(default=None, alias="OPENROUTER_MODEL")
+    openrouter_embedding_model: str | None = Field(
+        default=None,
+        alias="OPENROUTER_EMBEDDING_MODEL",
+    )
+    openrouter_capabilities: str | None = Field(
+        default=None,
+        alias="OPENROUTER_CAPABILITIES",
+    )
+    openrouter_allow_fallbacks: bool = Field(
+        default=False,
+        alias="OPENROUTER_ALLOW_FALLBACKS",
+    )
+    openrouter_data_collection: Literal["deny", "allow"] = Field(
+        default="deny",
+        alias="OPENROUTER_DATA_COLLECTION",
+    )
+    openrouter_http_referer: str | None = Field(
+        default=None,
+        alias="OPENROUTER_HTTP_REFERER",
+    )
+    openrouter_app_title: str = Field(
+        default="IPA Pedagogical Assistant",
+        alias="OPENROUTER_APP_TITLE",
+    )
+
     provider_timeout_seconds: float = Field(
         default=60.0,
         gt=0,
@@ -101,6 +137,28 @@ class EngineSettings(BaseSettings):
         raw = (capability_provider or self.ai_provider or "").strip().lower()
         return raw
 
+    def parse_openrouter_capabilities(self) -> frozenset[str] | None:
+        raw = (self.openrouter_capabilities or "").strip()
+        if not raw:
+            return None
+        tokens = [part.strip().lower() for part in raw.split(",") if part.strip()]
+        if not tokens:
+            return None
+        parsed: set[str] = set()
+        for token in tokens:
+            if token == "reranking":
+                raise ValueError(
+                    "OPENROUTER_CAPABILITIES cannot include 'reranking': "
+                    "OpenRouter does not expose a native reranking API."
+                )
+            if token not in VALID_OPENROUTER_CAPABILITIES:
+                allowed = ", ".join(sorted(VALID_OPENROUTER_CAPABILITIES))
+                raise ValueError(
+                    f"Unknown capability in OPENROUTER_CAPABILITIES: {token!r}. Allowed: ({allowed})."
+                )
+            parsed.add(token)
+        return frozenset(parsed)
+
     def resolve_generation_model(self, provider: str, override: str | None = None) -> str | None:
         if override and override.strip():
             return override.strip()
@@ -112,6 +170,8 @@ class EngineSettings(BaseSettings):
             return (self.gemini_model or "").strip() or None
         if provider == "anthropic":
             return (self.anthropic_model or "").strip() or None
+        if provider == "openrouter":
+            return (self.openrouter_model or "").strip() or None
         if provider == "vllm":
             return (self.vllm_model or "").strip() or None
         return None
@@ -125,6 +185,8 @@ class EngineSettings(BaseSettings):
             return (self.openai_embedding_model or self.embedding_model or "").strip() or None
         if provider == "gemini":
             return (self.gemini_embedding_model or self.embedding_model or "").strip() or None
+        if provider == "openrouter":
+            return (self.openrouter_embedding_model or "").strip() or None
         if provider == "vllm":
             return (self.vllm_embedding_model or self.embedding_model or "").strip() or None
         return None
@@ -199,11 +261,19 @@ class EngineSettings(BaseSettings):
             self.resolve_capability_provider(self.ai_structured_provider),
             self.resolve_capability_provider(self.ai_classification_provider),
         }
-        embed_provider = (
-            self.ai_embedding_provider
-            if self.ai_embedding_provider is not None
-            else (None if self.ai_provider == "anthropic" else self.ai_provider)
-        )
+        openrouter_caps = self.parse_openrouter_capabilities()
+        if self.ai_embedding_provider is not None:
+            embed_provider: str | None = self.ai_embedding_provider
+        elif self.ai_provider == "anthropic":
+            embed_provider = None
+        elif self.ai_provider == "openrouter":
+            has_openrouter_embed_model = bool(self.resolve_embedding_model("openrouter"))
+            openrouter_allows_embed = openrouter_caps is None or "embeddings" in openrouter_caps
+            embed_provider = (
+                "openrouter" if has_openrouter_embed_model and openrouter_allows_embed else None
+            )
+        else:
+            embed_provider = self.ai_provider
 
         if "ollama" in referenced:
             self.ollama_base_url = _validate_http_url(self.ollama_base_url, "OLLAMA_BASE_URL")
@@ -258,6 +328,40 @@ class EngineSettings(BaseSettings):
             if not self.resolve_generation_model("anthropic", self.ai_text_model) and not self.resolve_generation_model("anthropic", self.ai_structured_model):
                 raise ValueError(
                     "ANTHROPIC_MODEL (or capability-specific model) is required when Anthropic is configured."
+                )
+
+        if "openrouter" in referenced:
+            self.openrouter_base_url = _validate_http_url(
+                self.openrouter_base_url, "OPENROUTER_BASE_URL"
+            )
+            if (
+                self.openrouter_api_key is None
+                or not self.openrouter_api_key.get_secret_value().strip()
+            ):
+                raise ValueError("OPENROUTER_API_KEY is required when OpenRouter is configured.")
+            if (
+                "openrouter" in gen_providers
+                and not self.resolve_generation_model("openrouter", self.ai_text_model)
+                and not self.resolve_generation_model("openrouter", self.ai_structured_model)
+                and not self.resolve_generation_model("openrouter", self.ai_classification_model)
+            ):
+                raise ValueError(
+                    "OPENROUTER_MODEL (or capability-specific model) is required when OpenRouter is configured for generation."
+                )
+            if (
+                self.ai_embedding_provider == "openrouter"
+                and openrouter_caps is not None
+                and "embeddings" not in openrouter_caps
+            ):
+                raise ValueError(
+                    "AI_EMBEDDING_PROVIDER=openrouter conflicts with OPENROUTER_CAPABILITIES which omits 'embeddings'."
+                )
+            if (
+                (embed_provider == "openrouter" or (openrouter_caps is not None and "embeddings" in openrouter_caps))
+                and not self.resolve_embedding_model("openrouter")
+            ):
+                raise ValueError(
+                    "OPENROUTER_EMBEDDING_MODEL (or AI_EMBEDDING_MODEL) is required when OpenRouter is configured for embeddings."
                 )
 
         if "vllm" in referenced:

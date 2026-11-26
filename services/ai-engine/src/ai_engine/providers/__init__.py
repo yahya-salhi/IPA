@@ -24,6 +24,7 @@ from .gemini_adapter import GeminiProvider
 from .mock_provider import MockProvider
 from .ollama_adapter import OllamaProvider
 from .openai_adapter import OpenAIProvider
+from .openrouter_adapter import OpenRouterProvider
 from .registry import ProviderRegistry, build_provider_registry
 
 
@@ -45,6 +46,7 @@ __all__ = [
     "ModelDescriptor",
     "OllamaProvider",
     "OpenAIProvider",
+    "OpenRouterProvider",
     "Provider",
     "ProviderAuthenticationError",
     "ProviderConfigurationError",
