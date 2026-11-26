@@ -1868,3 +1868,231 @@ async def test_openrouter_genuinely_interleaved_concurrent_requests_repair_and_f
     assert res_c["status"] == "failed"
     assert res_c["metadata"]["provider"] == "openrouter"
     assert res_c["metadata"]["model"] == "vendor/requested-primary"
+
+
+# ---------------------------------------------------------------------------
+# 9. OpenRouter capability-specific registry & strict embedding index sequence tests
+# ---------------------------------------------------------------------------
+
+
+def test_openrouter_text_only_capability_with_ai_text_model_and_no_openrouter_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for env_key in (
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_MODEL",
+        "OPENROUTER_EMBEDDING_MODEL",
+        "OPENROUTER_CAPABILITIES",
+        "AI_TEXT_MODEL",
+        "AI_STRUCTURED_MODEL",
+        "AI_CLASSIFICATION_MODEL",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # 1. Text-only OpenRouter with AI_TEXT_MODEL and NO OPENROUTER_MODEL validates & builds cleanly.
+    settings = EngineSettings(
+        AI_ENGINE_ENABLED=True,
+        AI_ENVIRONMENT="production",
+        AI_ALLOW_CLOUD_PROVIDERS=True,
+        AI_PROVIDER="openrouter",
+        OPENROUTER_API_KEY="sk-or-test-key",
+        OPENROUTER_CAPABILITIES="text_generation",
+        AI_TEXT_MODEL="vendor/text-only-model",
+    )
+    registry = build_provider_registry(settings)
+    assert registry is not None
+
+    # 2. Registry exposes ONLY text_generation; disabled capabilities are not constructed.
+    summary = registry.describe_capabilities()
+    assert list(summary.keys()) == ["text_generation"]
+    text_prov = registry.require(ModelCapability.TEXT_GENERATION)
+    assert isinstance(text_prov, OpenRouterProvider)
+    assert text_prov.configured_model_name == "vendor/text-only-model"
+    assert registry.primary is text_prov
+
+    for disabled_cap in (
+        ModelCapability.STRUCTURED_GENERATION,
+        ModelCapability.CLASSIFICATION,
+        ModelCapability.EMBEDDINGS,
+        ModelCapability.RERANKING,
+    ):
+        assert registry.get(disabled_cap) is None
+        with pytest.raises(UnsupportedCapabilityError):
+            registry.require(disabled_cap)
+
+    # 3. Enabling structured_generation without its required model still fails explicitly.
+    with pytest.raises(ValidationError, match="capability 'structured_generation'"):
+        EngineSettings(
+            AI_ENGINE_ENABLED=True,
+            AI_ENVIRONMENT="production",
+            AI_ALLOW_CLOUD_PROVIDERS=True,
+            AI_PROVIDER="openrouter",
+            OPENROUTER_API_KEY="sk-or-test-key",
+            OPENROUTER_CAPABILITIES="text_generation,structured_generation",
+            AI_TEXT_MODEL="vendor/text-only-model",
+        )
+
+    # 4. Existing multi-capability OpenRouter configuration continues to work cleanly.
+    multi_settings = EngineSettings(
+        AI_ENGINE_ENABLED=True,
+        AI_ENVIRONMENT="production",
+        AI_ALLOW_CLOUD_PROVIDERS=True,
+        AI_PROVIDER="openrouter",
+        OPENROUTER_API_KEY="sk-or-test-key",
+        OPENROUTER_MODEL="vendor/multi-gen-model",
+        OPENROUTER_EMBEDDING_MODEL="vendor/multi-embed-model",
+    )
+    multi_registry = build_provider_registry(multi_settings)
+    assert multi_registry is not None
+    assert set(multi_registry.describe_capabilities().keys()) == {
+        "text_generation",
+        "structured_generation",
+        "classification",
+        "embeddings",
+    }
+
+
+@pytest.mark.asyncio
+async def test_embedding_index_sequence_accepts_ordered_and_valid_out_of_order_entries() -> None:
+    def ordered_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "vendor/emb-v1",
+                "data": [
+                    {"index": 0, "embedding": [1.0, 0.0]},
+                    {"index": 1, "embedding": [2.0, 0.0]},
+                    {"index": 2, "embedding": [3.0, 0.0]},
+                ],
+            },
+        )
+
+    def out_of_order_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "vendor/emb-v1",
+                "data": [
+                    {"index": 2, "embedding": [30.0, 0.0]},
+                    {"index": 0, "embedding": [10.0, 0.0]},
+                    {"index": 1, "embedding": [20.0, 0.0]},
+                ],
+            },
+        )
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(ordered_handler)) as c_ord,
+        httpx.AsyncClient(transport=httpx.MockTransport(out_of_order_handler)) as c_ooo,
+    ):
+        for factory in (
+            lambda cl: OpenRouterProvider(
+                api_key=SecretStr("sk-or-test"),
+                base_url="https://openrouter.ai/api/v1",
+                embedding_model="vendor/emb-v1",
+                client=cl,
+            ),
+            lambda cl: OpenAIProvider(
+                api_key=SecretStr("sk-oa-test"),
+                base_url="https://api.openai.com/v1",
+                embedding_model="vendor/emb-v1",
+                client=cl,
+            ),
+        ):
+            p_ord = factory(c_ord)
+            res_ord = await p_ord.embed_with_metadata(["t0", "t1", "t2"])
+            assert res_ord.vectors == [[1.0, 0.0], [2.0, 0.0], [3.0, 0.0]]
+
+            p_ooo = factory(c_ooo)
+            res_ooo = await p_ooo.embed_with_metadata(["t0", "t1", "t2"])
+            assert res_ooo.vectors == [[10.0, 0.0], [20.0, 0.0], [30.0, 0.0]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("texts", "bad_data"),
+    [
+        # Duplicate index [0, 0, 2] omitting 1
+        (
+            ["t0", "t1", "t2"],
+            [
+                {"index": 0, "embedding": [1.0, 0.0]},
+                {"index": 0, "embedding": [2.0, 0.0]},
+                {"index": 2, "embedding": [3.0, 0.0]},
+            ],
+        ),
+        # Missing index [0, 2] for 3 texts
+        (
+            ["t0", "t1", "t2"],
+            [
+                {"index": 0, "embedding": [1.0, 0.0]},
+                {"index": 2, "embedding": [3.0, 0.0]},
+            ],
+        ),
+        # Missing index [0, 2] with matching length 2 (2 is out-of-range for N=2)
+        (
+            ["t0", "t1"],
+            [
+                {"index": 0, "embedding": [1.0, 0.0]},
+                {"index": 2, "embedding": [3.0, 0.0]},
+            ],
+        ),
+        # Out-of-range index [0, 1, 3] for 3 texts
+        (
+            ["t0", "t1", "t2"],
+            [
+                {"index": 0, "embedding": [1.0, 0.0]},
+                {"index": 1, "embedding": [2.0, 0.0]},
+                {"index": 3, "embedding": [3.0, 0.0]},
+            ],
+        ),
+        # Negative index [-1, 0, 1]
+        (
+            ["t0", "t1", "t2"],
+            [
+                {"index": -1, "embedding": [1.0, 0.0]},
+                {"index": 0, "embedding": [2.0, 0.0]},
+                {"index": 1, "embedding": [3.0, 0.0]},
+            ],
+        ),
+        # Boolean index [False, 1]
+        (
+            ["t0", "t1"],
+            [
+                {"index": False, "embedding": [1.0, 0.0]},
+                {"index": 1, "embedding": [2.0, 0.0]},
+            ],
+        ),
+        # Non-integer float/string index [0, "1"]
+        (
+            ["t0", "t1"],
+            [
+                {"index": 0, "embedding": [1.0, 0.0]},
+                {"index": "1", "embedding": [2.0, 0.0]},
+            ],
+        ),
+    ],
+)
+async def test_embedding_index_sequence_rejects_duplicate_missing_out_of_range_and_invalid_types(
+    texts: list[str],
+    bad_data: list[dict[str, Any]],
+) -> None:
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": "vendor/emb-v1", "data": bad_data})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        or_prov = OpenRouterProvider(
+            api_key=SecretStr("sk-or-test"),
+            base_url="https://openrouter.ai/api/v1",
+            embedding_model="vendor/emb-v1",
+            client=client,
+        )
+        oa_prov = OpenAIProvider(
+            api_key=SecretStr("sk-oa-test"),
+            base_url="https://api.openai.com/v1",
+            embedding_model="vendor/emb-v1",
+            client=client,
+        )
+        for prov in (or_prov, oa_prov):
+            with pytest.raises(ProviderError) as exc_info:
+                await prov.embed_with_metadata(texts)
+            assert exc_info.value.code == "AI_PROVIDER_INVALID_RESPONSE"

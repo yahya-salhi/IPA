@@ -238,6 +238,12 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
     bindings: dict[ModelCapability, Provider] = {}
 
     openrouter_caps = settings.parse_openrouter_capabilities()
+
+    def is_capability_enabled(provider_name: str, capability_key: str) -> bool:
+        if provider_name == "openrouter" and openrouter_caps is not None:
+            return capability_key in openrouter_caps
+        return True
+
     if settings.ai_embedding_provider is not None:
         embed_provider_name: str | None = settings.ai_embedding_provider
     elif settings.ai_provider == "anthropic":
@@ -251,6 +257,7 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
     else:
         embed_provider_name = settings.ai_provider
 
+    text_provider: Provider | None = None
     text_provider_name = settings.resolve_capability_provider(settings.ai_text_provider)
     text_model = settings.resolve_generation_model(text_provider_name, settings.ai_text_model)
     default_embed_for_text = (
@@ -258,39 +265,48 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
         if embed_provider_name == text_provider_name
         else None
     )
-    text_provider = get_or_build(text_provider_name, text_model, default_embed_for_text)
-    if text_provider.supports(ModelCapability.TEXT_GENERATION):
-        bindings[ModelCapability.TEXT_GENERATION] = text_provider
+    if is_capability_enabled(text_provider_name, "text_generation"):
+        text_provider = get_or_build(text_provider_name, text_model, default_embed_for_text)
+        if text_provider.supports(ModelCapability.TEXT_GENERATION):
+            bindings[ModelCapability.TEXT_GENERATION] = text_provider
 
     structured_provider_name = settings.resolve_capability_provider(settings.ai_structured_provider)
-    structured_model = settings.resolve_generation_model(
-        structured_provider_name, settings.ai_structured_model
-    )
-    structured_embed = (
-        default_embed_for_text
-        if structured_provider_name == text_provider_name and structured_model == text_model
-        else None
-    )
-    structured_provider = get_or_build(structured_provider_name, structured_model, structured_embed)
-    if structured_provider.supports(ModelCapability.STRUCTURED_GENERATION):
-        bindings[ModelCapability.STRUCTURED_GENERATION] = structured_provider
+    if is_capability_enabled(structured_provider_name, "structured_generation"):
+        structured_model = settings.resolve_generation_model(
+            structured_provider_name, settings.ai_structured_model
+        )
+        structured_embed = (
+            default_embed_for_text
+            if structured_provider_name == text_provider_name and structured_model == text_model
+            else None
+        )
+        structured_provider = get_or_build(
+            structured_provider_name, structured_model, structured_embed
+        )
+        if structured_provider.supports(ModelCapability.STRUCTURED_GENERATION):
+            bindings[ModelCapability.STRUCTURED_GENERATION] = structured_provider
 
     cls_provider_name = settings.resolve_capability_provider(settings.ai_classification_provider)
-    cls_model = settings.resolve_generation_model(cls_provider_name, settings.ai_classification_model)
-    cls_embed = (
-        default_embed_for_text
-        if cls_provider_name == text_provider_name and cls_model == text_model
-        else None
-    )
-    cls_provider = get_or_build(cls_provider_name, cls_model, cls_embed)
-    if cls_provider.supports(ModelCapability.CLASSIFICATION):
-        bindings[ModelCapability.CLASSIFICATION] = cls_provider
+    if is_capability_enabled(cls_provider_name, "classification"):
+        cls_model = settings.resolve_generation_model(
+            cls_provider_name, settings.ai_classification_model
+        )
+        cls_embed = (
+            default_embed_for_text
+            if cls_provider_name == text_provider_name and cls_model == text_model
+            else None
+        )
+        cls_provider = get_or_build(cls_provider_name, cls_model, cls_embed)
+        if cls_provider.supports(ModelCapability.CLASSIFICATION):
+            bindings[ModelCapability.CLASSIFICATION] = cls_provider
 
     if embed_provider_name is not None:
         embed_model = settings.resolve_embedding_model(embed_provider_name)
         gen_model_for_embed = (
             text_model
-            if embed_provider_name == text_provider_name and embed_model == default_embed_for_text
+            if text_provider is not None
+            and embed_provider_name == text_provider_name
+            and embed_model == default_embed_for_text
             else None
         )
         embed_provider = get_or_build(embed_provider_name, gen_model_for_embed, embed_model)
@@ -300,9 +316,18 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
     if settings.ai_rerank_provider == "mock" or (
         settings.ai_rerank_provider is None and settings.ai_provider == "mock"
     ):
-        rerank_provider = get_or_build("mock", settings.ai_rerank_model or text_model, default_embed_for_text)
+        rerank_provider = get_or_build(
+            "mock", settings.ai_rerank_model or text_model, default_embed_for_text
+        )
         if rerank_provider.supports(ModelCapability.RERANKING):
             bindings[ModelCapability.RERANKING] = rerank_provider
 
-    primary = bindings.get(ModelCapability.STRUCTURED_GENERATION) or text_provider
+    primary = (
+        bindings.get(ModelCapability.STRUCTURED_GENERATION)
+        or bindings.get(ModelCapability.TEXT_GENERATION)
+        or bindings.get(ModelCapability.EMBEDDINGS)
+        or text_provider
+    )
+    if primary is None:
+        raise ValueError("No enabled AI capability provider could be constructed from configuration.")
     return ProviderRegistry(primary=primary, bindings=bindings)

@@ -204,6 +204,8 @@ class OpenAIProvider:
                 "AI_PROVIDER_INVALID_RESPONSE",
                 "Réponse d'embeddings invalide du fournisseur OpenAI.",
             )
+        expected_count = len(texts)
+        seen_indices: set[int] = set()
         indexed_entries: list[tuple[int, dict[str, Any]]] = []
         for pos, entry in enumerate(data):
             if not isinstance(entry, dict):
@@ -212,12 +214,24 @@ class OpenAIProvider:
                     f"Structure d'embeddings invalide retournée par '{self._provider_id}'.",
                 )
             raw_idx = entry.get("index", pos)
-            if not isinstance(raw_idx, int) or isinstance(raw_idx, bool) or raw_idx < 0:
+            if (
+                not isinstance(raw_idx, int)
+                or isinstance(raw_idx, bool)
+                or raw_idx < 0
+                or raw_idx >= expected_count
+                or raw_idx in seen_indices
+            ):
                 raise ProviderError(
                     "AI_PROVIDER_INVALID_RESPONSE",
-                    f"Indice d'embedding invalide retourné par '{self._provider_id}'.",
+                    f"Indice d'embedding invalide, dupliqué ou hors limites retourné par '{self._provider_id}'.",
                 )
+            seen_indices.add(raw_idx)
             indexed_entries.append((raw_idx, entry))
+        if seen_indices != set(range(expected_count)):
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                f"Séquence d'indices d'embeddings incomplète retournée par '{self._provider_id}'.",
+            )
         ordered = [entry for _, entry in sorted(indexed_entries, key=lambda pair: pair[0])]
         vectors: list[list[float]] = []
         for entry in ordered:

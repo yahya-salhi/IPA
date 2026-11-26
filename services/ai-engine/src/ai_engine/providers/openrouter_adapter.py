@@ -421,6 +421,8 @@ class OpenRouterProvider:
                 "AI_PROVIDER_INVALID_RESPONSE",
                 "Réponse d'embeddings invalide retournée par OpenRouter.",
             )
+        expected_count = len(texts)
+        seen_indices: set[int] = set()
         indexed_entries: list[tuple[int, dict[str, Any]]] = []
         for pos, entry in enumerate(data):
             if not isinstance(entry, dict):
@@ -429,12 +431,24 @@ class OpenRouterProvider:
                     "Structure d'embeddings invalide retournée par OpenRouter.",
                 )
             raw_idx = entry.get("index", pos)
-            if not isinstance(raw_idx, int) or isinstance(raw_idx, bool) or raw_idx < 0:
+            if (
+                not isinstance(raw_idx, int)
+                or isinstance(raw_idx, bool)
+                or raw_idx < 0
+                or raw_idx >= expected_count
+                or raw_idx in seen_indices
+            ):
                 raise ProviderError(
                     "AI_PROVIDER_INVALID_RESPONSE",
-                    "Indice d'embedding invalide retourné par OpenRouter.",
+                    "Indice d'embedding invalide, dupliqué ou hors limites retourné par OpenRouter.",
                 )
+            seen_indices.add(raw_idx)
             indexed_entries.append((raw_idx, entry))
+        if seen_indices != set(range(expected_count)):
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "Séquence d'indices d'embeddings incomplète retournée par OpenRouter.",
+            )
         ordered = [entry for _, entry in sorted(indexed_entries, key=lambda pair: pair[0])]
         vectors: list[list[float]] = []
         for entry in ordered:
