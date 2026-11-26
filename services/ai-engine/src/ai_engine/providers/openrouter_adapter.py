@@ -264,11 +264,12 @@ class OpenRouterProvider:
         is_embedding: bool = False,
     ) -> str:
         raw_served = body.get("model")
-        served_model = (
-            raw_served.strip()
-            if isinstance(raw_served, str) and raw_served.strip()
-            else requested_model
-        )
+        if not isinstance(raw_served, str) or not raw_served.strip():
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "La réponse OpenRouter ne précise pas l'identifiant du modèle servi.",
+            )
+        served_model = raw_served.strip()
         effective_allow_fallbacks = False if is_embedding else self._allow_fallbacks
         if not effective_allow_fallbacks and served_model != requested_model:
             raise ProviderError(
@@ -420,19 +421,27 @@ class OpenRouterProvider:
                 "AI_PROVIDER_INVALID_RESPONSE",
                 "Réponse d'embeddings invalide retournée par OpenRouter.",
             )
-        ordered = sorted(
-            (entry for entry in data if isinstance(entry, dict)),
-            key=lambda e: int(e.get("index", 0)),
-        )
-        if len(ordered) != len(texts):
-            raise ProviderError(
-                "AI_PROVIDER_INVALID_RESPONSE",
-                "Structure d'embeddings invalide retournée par OpenRouter.",
-            )
+        indexed_entries: list[tuple[int, dict[str, Any]]] = []
+        for pos, entry in enumerate(data):
+            if not isinstance(entry, dict):
+                raise ProviderError(
+                    "AI_PROVIDER_INVALID_RESPONSE",
+                    "Structure d'embeddings invalide retournée par OpenRouter.",
+                )
+            raw_idx = entry.get("index", pos)
+            if not isinstance(raw_idx, int) or isinstance(raw_idx, bool) or raw_idx < 0:
+                raise ProviderError(
+                    "AI_PROVIDER_INVALID_RESPONSE",
+                    "Indice d'embedding invalide retourné par OpenRouter.",
+                )
+            indexed_entries.append((raw_idx, entry))
+        ordered = [entry for _, entry in sorted(indexed_entries, key=lambda pair: pair[0])]
         vectors: list[list[float]] = []
         for entry in ordered:
             vec = entry.get("embedding")
-            if not isinstance(vec, list) or not all(isinstance(v, (int, float)) for v in vec):
+            if not isinstance(vec, list) or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in vec
+            ):
                 raise ProviderError(
                     "AI_PROVIDER_INVALID_RESPONSE",
                     "Vecteur d'embedding invalide retourné par OpenRouter.",
@@ -703,7 +712,13 @@ class OpenRouterProvider:
                 "AI_PROVIDER_REQUEST_FAILED",
                 f"OpenRouter a refusé la requête (HTTP {response.status_code}).",
             )
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "Réponse JSON invalide ou malformée retournée par OpenRouter.",
+            ) from exc
         if not isinstance(data, dict):
             raise ProviderError(
                 "AI_PROVIDER_INVALID_RESPONSE",

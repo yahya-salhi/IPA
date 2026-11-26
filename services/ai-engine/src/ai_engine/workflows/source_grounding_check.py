@@ -143,8 +143,15 @@ def build_source_grounding_graph(provider: Provider) -> Any:
         assert resume is not None
         raw_output = resume.state.get("validated_output")
         validated = SourceGroundingCheckOutput.model_validate(raw_output)
+        raw_served_model = resume.state.get("served_model")
+        restored_served_model = (
+            raw_served_model.strip()
+            if isinstance(raw_served_model, str) and raw_served_model.strip()
+            else None
+        )
         return {
             "validated_output": validated.model_dump(),
+            "served_model": restored_served_model,
             "warnings": list(resume.state.get("warnings") or []),
             "status": "success",
             "node_events": [
@@ -222,6 +229,7 @@ def build_source_grounding_graph(provider: Provider) -> Any:
                     "checkpoint_order": 2,
                     "state": {
                         "validated_output": output_dict,
+                        "served_model": served_model,
                         "warnings": list(state.get("warnings") or []),
                     },
                 }
@@ -306,6 +314,7 @@ def build_source_grounding_graph(provider: Provider) -> Any:
                     "checkpoint_order": 2,
                     "state": {
                         "validated_output": repaired_dict,
+                        "served_model": served_model,
                         "warnings": warnings,
                     },
                 }

@@ -64,6 +64,20 @@ class ProviderRegistry:
             )
         return provider
 
+    def bound_providers(self) -> list[tuple[Provider, list[ModelCapability]]]:
+        """Returns each distinct bound provider instance paired with its bound capabilities."""
+        grouped: dict[int, tuple[Provider, list[ModelCapability]]] = {
+            id(self._primary): (self._primary, [])
+        }
+        for capability in sorted(self._bindings, key=lambda c: c.value):
+            provider = self._bindings[capability]
+            key = id(provider)
+            if key not in grouped:
+                grouped[key] = (provider, [capability])
+            else:
+                grouped[key][1].append(capability)
+        return list(grouped.values())
+
     def describe_capabilities(self) -> dict[str, dict[str, Any]]:
         """Non-secret routing summary safe for /health and diagnostic telemetry."""
         summary: dict[str, dict[str, Any]] = {}
@@ -118,8 +132,8 @@ def _instantiate_adapter(
     if provider_name == "ollama":
         return OllamaProvider(
             settings,
-            model_override=model_id,
-            embedding_model_override=embedding_model_id,
+            model_override=model_id or "",
+            embedding_model_override=embedding_model_id or "",
             declared_capabilities=capabilities,
         )
     if provider_name == "openai":
@@ -223,11 +237,25 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
 
     bindings: dict[ModelCapability, Provider] = {}
 
+    openrouter_caps = settings.parse_openrouter_capabilities()
+    if settings.ai_embedding_provider is not None:
+        embed_provider_name: str | None = settings.ai_embedding_provider
+    elif settings.ai_provider == "anthropic":
+        embed_provider_name = None
+    elif settings.ai_provider == "openrouter":
+        has_openrouter_embed = bool(settings.resolve_embedding_model("openrouter"))
+        openrouter_allows_embed = openrouter_caps is None or "embeddings" in openrouter_caps
+        embed_provider_name = (
+            "openrouter" if has_openrouter_embed and openrouter_allows_embed else None
+        )
+    else:
+        embed_provider_name = settings.ai_provider
+
     text_provider_name = settings.resolve_capability_provider(settings.ai_text_provider)
     text_model = settings.resolve_generation_model(text_provider_name, settings.ai_text_model)
     default_embed_for_text = (
         settings.resolve_embedding_model(text_provider_name)
-        if settings.ai_embedding_provider is None and text_provider_name != "anthropic"
+        if embed_provider_name == text_provider_name
         else None
     )
     text_provider = get_or_build(text_provider_name, text_model, default_embed_for_text)
@@ -257,20 +285,6 @@ def build_provider_registry(settings: EngineSettings) -> ProviderRegistry | None
     cls_provider = get_or_build(cls_provider_name, cls_model, cls_embed)
     if cls_provider.supports(ModelCapability.CLASSIFICATION):
         bindings[ModelCapability.CLASSIFICATION] = cls_provider
-
-    openrouter_caps = settings.parse_openrouter_capabilities()
-    if settings.ai_embedding_provider is not None:
-        embed_provider_name: str | None = settings.ai_embedding_provider
-    elif settings.ai_provider == "anthropic":
-        embed_provider_name = None
-    elif settings.ai_provider == "openrouter":
-        has_openrouter_embed = bool(settings.resolve_embedding_model("openrouter"))
-        openrouter_allows_embed = openrouter_caps is None or "embeddings" in openrouter_caps
-        embed_provider_name = (
-            "openrouter" if has_openrouter_embed and openrouter_allows_embed else None
-        )
-    else:
-        embed_provider_name = settings.ai_provider
 
     if embed_provider_name is not None:
         embed_model = settings.resolve_embedding_model(embed_provider_name)

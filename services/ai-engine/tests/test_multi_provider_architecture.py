@@ -33,7 +33,7 @@ from ai_engine.providers import (
     build_provider_registry,
 )
 from ai_engine.workflows import WorkflowExecuteRequest, stream_source_grounding_check
-from ai_engine.workflows.contracts import AuthorizedSourceContext
+from ai_engine.workflows.contracts import AuthorizedSourceContext, ResumeCheckpointInput
 
 # ---------------------------------------------------------------------------
 # 1. Provider selection & independent per-capability routing
@@ -1233,3 +1233,638 @@ async def test_openrouter_served_model_provenance_is_isolated_per_task_and_prese
         assert summary["structured_generation"]["model"] == "vendor/requested-primary"
         assert summary["structured_generation"]["configured_model"] == "vendor/requested-primary"
         assert summary["structured_generation"]["last_served_model"] == "vendor/actual-fallback-served"
+
+
+# ---------------------------------------------------------------------------
+# 8. Hardening regression tests (non-JSON, fail-closed model, checkpoint resume,
+#    config validation, /health multi-provider, vLLM/embed health, interleaved concurrency)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_all_five_http_adapters_handle_non_json_2xx_responses_safely() -> None:
+    def html_200(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>502 Bad Gateway</html>")
+
+    ollama_settings = EngineSettings(
+        AI_ENGINE_ENABLED=True,
+        AI_ENVIRONMENT="development",
+        AI_PROVIDER="ollama",
+        OLLAMA_BASE_URL="http://localhost:11434",
+        OLLAMA_MODEL="qwen-local",
+        EMBEDDING_MODEL="embed-local",
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(html_200)) as client:
+        adapters: list[Provider] = [
+            OpenRouterProvider(
+                api_key=SecretStr("sk-or-test"),
+                base_url="https://openrouter.ai/api/v1",
+                model="vendor/model-x",
+                client=client,
+            ),
+            OpenAIProvider(
+                api_key=SecretStr("sk-openai-test"),
+                base_url="https://api.openai.com/v1",
+                model="gpt-x",
+                client=client,
+            ),
+            GeminiProvider(
+                api_key=SecretStr("gm-test"),
+                base_url="https://generativelanguage.googleapis.com/v1beta",
+                model="gemini-x",
+                client=client,
+            ),
+            AnthropicProvider(
+                api_key=SecretStr("sk-ant-test"),
+                base_url="https://api.anthropic.com/v1",
+                model="claude-x",
+                client=client,
+            ),
+            OllamaProvider(ollama_settings, client=client),
+        ]
+
+        for adapter in adapters:
+            # health_check() MUST return healthy=False instead of raising JSONDecodeError.
+            health = await adapter.health_check()
+            assert health.healthy is False
+
+            # generate_text() MUST raise typed ProviderError, never raw JSONDecodeError.
+            with pytest.raises(ProviderError) as exc_info:
+                await adapter.generate_text("sys", [Message(role="user", content="bonjour")])
+            assert exc_info.value.code == "AI_PROVIDER_INVALID_RESPONSE"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_model_field", [None, "", "   "])
+async def test_openrouter_fails_closed_when_response_omits_or_blanks_model_field(
+    bad_model_field: str | None,
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/embeddings"):
+            payload: dict[str, Any] = {"data": [{"index": 0, "embedding": [0.1, 0.2]}]}
+        else:
+            payload = {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+        if bad_model_field is not None:
+            payload["model"] = bad_model_field
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        prov = OpenRouterProvider(
+            api_key=SecretStr("sk-or-test"),
+            base_url="https://openrouter.ai/api/v1",
+            model="vendor/gen-v1",
+            embedding_model="vendor/embed-v1",
+            allow_fallbacks=False,
+            client=client,
+        )
+        with pytest.raises(ProviderError) as text_exc:
+            await prov.generate_text("sys", [Message(role="user", content="hi")])
+        assert text_exc.value.code == "AI_PROVIDER_INVALID_RESPONSE"
+
+        with pytest.raises(ProviderError) as emb_exc:
+            await prov.embed_with_metadata(["Module M04"])
+        assert emb_exc.value.code == "AI_PROVIDER_INVALID_RESPONSE"
+
+
+@pytest.mark.asyncio
+async def test_langgraph_checkpoint_resume_preserves_served_model_and_supports_legacy_checkpoints() -> None:
+    def fallback_handler(_req: httpx.Request) -> httpx.Response:
+        out = {
+            "schema_version": "1.0",
+            "summary": "Vérification d'ancrage réussie.",
+            "checked_source_count": 1,
+            "findings": ["Source vérifiée."],
+            "source_references": [
+                {
+                    "document_version_id": "11111111-1111-1111-1111-111111111111",
+                    "page_number": 1,
+                    "claim": "Objectif M04 vérifié.",
+                }
+            ],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "vendor/fallback-resumed-v2",
+                "choices": [{"message": {"role": "assistant", "content": json.dumps(out)}}],
+            },
+        )
+
+    def make_req(resume: ResumeCheckpointInput | None = None) -> WorkflowExecuteRequest:
+        return WorkflowExecuteRequest(
+            run_id="22222222-2222-2222-2222-222222222222",
+            retry_epoch=1,
+            attempt_number=1,
+            workflow="source_grounding_check",
+            subject_id="33333333-3333-3333-3333-333333333333",
+            requested_by="44444444-4444-4444-4444-444444444444",
+            authorized_sources=[
+                AuthorizedSourceContext(
+                    document_id="55555555-5555-5555-5555-555555555555",
+                    document_version_id="11111111-1111-1111-1111-111111111111",
+                    original_filename="pdm.pdf",
+                    mime_type="application/pdf",
+                    category="pdm",
+                    version_number=1,
+                    page_count=5,
+                )
+            ],
+            resume_checkpoint=resume,
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as client:
+        prov = OpenRouterProvider(
+            api_key=SecretStr("sk-or-test"),
+            base_url="https://openrouter.ai/api/v1",
+            model="vendor/requested-primary",
+            allow_fallbacks=True,
+            client=client,
+        )
+        initial_frames = [json.loads(line) async for line in stream_source_grounding_check(make_req(), prov)]
+        cp = next(
+            f
+            for f in initial_frames
+            if f["frame_type"] == "checkpoint"
+            and f["payload"]["checkpoint_key"] == "model_output_validated"
+        )
+        assert cp["payload"]["state"]["served_model"] == "vendor/fallback-resumed-v2"
+
+        # 1. Resume with new checkpoint preserves the fallback served_model without calling the model.
+        resumed_frames = [
+            json.loads(line)
+            async for line in stream_source_grounding_check(
+                make_req(
+                    ResumeCheckpointInput(
+                        checkpoint_key="model_output_validated",
+                        checkpoint_order=2,
+                        state=cp["payload"]["state"],
+                    )
+                ),
+                prov,
+            )
+        ]
+        resumed_result = next(f for f in resumed_frames if f["frame_type"] == "result")
+        assert resumed_result["payload"]["status"] == "success"
+        assert resumed_result["payload"]["metadata"]["model"] == "vendor/fallback-resumed-v2"
+
+        # 2. Resume with legacy checkpoint (no served_model key) stays backward-compatible.
+        legacy_state = {
+            "validated_output": cp["payload"]["state"]["validated_output"],
+            "warnings": cp["payload"]["state"]["warnings"],
+        }
+        legacy_frames = [
+            json.loads(line)
+            async for line in stream_source_grounding_check(
+                make_req(
+                    ResumeCheckpointInput(
+                        checkpoint_key="model_output_validated",
+                        checkpoint_order=2,
+                        state=legacy_state,
+                    )
+                ),
+                prov,
+            )
+        ]
+        legacy_result = next(f for f in legacy_frames if f["frame_type"] == "result")
+        assert legacy_result["payload"]["status"] == "success"
+        assert legacy_result["payload"]["metadata"]["model"] == "vendor/requested-primary"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_msg"),
+    [
+        (
+            {
+                "AI_PROVIDER": "openai",
+                "OPENAI_API_KEY": "sk-x",
+                "AI_TEXT_MODEL": "gpt-text-only",
+                "OPENAI_EMBEDDING_MODEL": "emb-x",
+            },
+            "OPENAI_MODEL",
+        ),
+        (
+            {
+                "AI_PROVIDER": "anthropic",
+                "ANTHROPIC_API_KEY": "sk-ant-x",
+                "AI_TEXT_MODEL": "claude-text-only",
+            },
+            "ANTHROPIC_MODEL",
+        ),
+        (
+            {
+                "AI_PROVIDER": "gemini",
+                "GEMINI_API_KEY": "gm-x",
+                "AI_TEXT_MODEL": "gemini-text-only",
+                "GEMINI_EMBEDDING_MODEL": "gemb-x",
+            },
+            "GEMINI_MODEL",
+        ),
+        (
+            {
+                "AI_PROVIDER": "ollama",
+                "OLLAMA_BASE_URL": "http://localhost:11434",
+                "AI_TEXT_MODEL": "qwen-text-only",
+                "EMBEDDING_MODEL": "embed-local",
+            },
+            "OLLAMA_MODEL",
+        ),
+        (
+            {
+                "AI_PROVIDER": "vllm",
+                "VLLM_BASE_URL": "http://127.0.0.1:8001/v1",
+                "AI_TEXT_MODEL": "Qwen/text-only",
+                "VLLM_EMBEDDING_MODEL": "BAAI/bge-m3",
+            },
+            "VLLM_MODEL",
+        ),
+    ],
+)
+def test_per_capability_model_validation_fails_fast_for_all_providers(
+    monkeypatch: pytest.MonkeyPatch,
+    kwargs: dict[str, Any],
+    expected_msg: str,
+) -> None:
+    for env_key in (
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+        "OPENAI_EMBEDDING_MODEL",
+        "GEMINI_API_KEY",
+        "GEMINI_MODEL",
+        "GEMINI_EMBEDDING_MODEL",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_MODEL",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_MODEL",
+        "OLLAMA_MODEL",
+        "VLLM_MODEL",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+    with pytest.raises(ValidationError, match=expected_msg):
+        EngineSettings(
+            AI_ENGINE_ENABLED=True,
+            AI_ENVIRONMENT="development",
+            AI_ALLOW_CLOUD_PROVIDERS=True,
+            **kwargs,
+        )
+
+
+def test_classification_only_override_and_text_provider_embedding_isolation() -> None:
+    # 1. Classification-only override to Anthropic with no ANTHROPIC_MODEL succeeds cleanly.
+    cls_settings = EngineSettings(
+        AI_ENGINE_ENABLED=True,
+        AI_ENVIRONMENT="production",
+        AI_ALLOW_CLOUD_PROVIDERS=True,
+        AI_PROVIDER="ollama",
+        OLLAMA_BASE_URL="http://localhost:11434",
+        OLLAMA_MODEL="qwen-local",
+        EMBEDDING_MODEL="embed-local",
+        AI_CLASSIFICATION_PROVIDER="anthropic",
+        AI_CLASSIFICATION_MODEL="claude-cls-only",
+        ANTHROPIC_API_KEY="sk-ant-secret",
+    )
+    cls_registry = build_provider_registry(cls_settings)
+    assert cls_registry is not None
+    cls_provider = cls_registry.require(ModelCapability.CLASSIFICATION)
+    assert isinstance(cls_provider, AnthropicProvider)
+    assert cls_provider.model_name == "claude-cls-only"
+
+    # 2. default_embed_for_text does NOT attach Ollama EMBEDDING_MODEL when AI_PROVIDER=openai.
+    mixed_settings = EngineSettings(
+        AI_ENGINE_ENABLED=True,
+        AI_ENVIRONMENT="production",
+        AI_ALLOW_CLOUD_PROVIDERS=True,
+        AI_PROVIDER="openai",
+        OPENAI_API_KEY="sk-openai-secret",
+        OPENAI_MODEL="gpt-structured",
+        OPENAI_EMBEDDING_MODEL="openai-embed-v3",
+        AI_TEXT_PROVIDER="ollama",
+        OLLAMA_BASE_URL="http://localhost:11434",
+        OLLAMA_MODEL="qwen-text",
+        EMBEDDING_MODEL="local-ollama-embed-should-not-attach",
+    )
+    mixed_registry = build_provider_registry(mixed_settings)
+    assert mixed_registry is not None
+    text_prov = mixed_registry.require(ModelCapability.TEXT_GENERATION)
+    embed_prov = mixed_registry.require(ModelCapability.EMBEDDINGS)
+    assert isinstance(text_prov, OllamaProvider)
+    assert text_prov.embedding_model_name == ""
+    assert text_prov.supports(ModelCapability.EMBEDDINGS) is False
+    assert isinstance(embed_prov, OpenAIProvider)
+    assert embed_prov.embedding_model_name == "openai-embed-v3"
+
+
+def test_health_endpoint_inspects_all_distinct_bound_providers_including_separate_embeddings() -> None:
+    anthropic_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, json={"id": "claude-ok"}))
+    )
+    ollama_down_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(503, json={"error": "down"}))
+    )
+    ollama_ok_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, json={"models": [{"name": "embed-local:latest"}]})
+        )
+    )
+
+    settings = EngineSettings(
+        AI_ENGINE_ENABLED=True,
+        AI_ENVIRONMENT="development",
+        AI_ALLOW_CLOUD_PROVIDERS=True,
+        AI_PROVIDER="anthropic",
+        ANTHROPIC_API_KEY="sk-ant-test",
+        ANTHROPIC_MODEL="claude-ok",
+        AI_EMBEDDING_PROVIDER="ollama",
+        OLLAMA_BASE_URL="http://localhost:11434",
+        EMBEDDING_MODEL="embed-local",
+    )
+    anthropic = AnthropicProvider(
+        api_key=SecretStr("sk-ant-test"),
+        base_url="https://api.anthropic.com/v1",
+        model="claude-ok",
+        client=anthropic_client,
+    )
+    ollama_down = OllamaProvider(settings, model_override="", client=ollama_down_client)
+    ollama_ok = OllamaProvider(settings, model_override="", client=ollama_ok_client)
+
+    unhealthy_registry = ProviderRegistry(
+        primary=anthropic,
+        bindings={
+            ModelCapability.TEXT_GENERATION: anthropic,
+            ModelCapability.STRUCTURED_GENERATION: anthropic,
+            ModelCapability.EMBEDDINGS: ollama_down,
+        },
+    )
+    app_unhealthy = create_app(settings=settings, registry=unhealthy_registry)
+    resp_unhealthy = TestClient(app_unhealthy).get("/health")
+    assert resp_unhealthy.status_code == 200
+    body_unhealthy = resp_unhealthy.json()
+    assert body_unhealthy["provider_health"]["status"] == "unhealthy"
+    assert body_unhealthy["capabilities"]["structured_generation"]["healthy"] is True
+    assert body_unhealthy["capabilities"]["embeddings"]["healthy"] is False
+
+    healthy_registry = ProviderRegistry(
+        primary=anthropic,
+        bindings={
+            ModelCapability.TEXT_GENERATION: anthropic,
+            ModelCapability.STRUCTURED_GENERATION: anthropic,
+            ModelCapability.EMBEDDINGS: ollama_ok,
+        },
+    )
+    app_healthy = create_app(settings=settings, registry=healthy_registry)
+    resp_healthy = TestClient(app_healthy).get("/health")
+    assert resp_healthy.status_code == 200
+    body_healthy = resp_healthy.json()
+    assert body_healthy["provider_health"]["status"] == "healthy"
+    assert body_healthy["capabilities"]["structured_generation"]["healthy"] is True
+    assert body_healthy["capabilities"]["embeddings"]["healthy"] is True
+
+
+@pytest.mark.asyncio
+async def test_vllm_slashed_model_ids_and_openai_gemini_embedding_health_checks() -> None:
+    vllm_paths: list[str] = []
+
+    def vllm_handler(req: httpx.Request) -> httpx.Response:
+        vllm_paths.append(req.url.path)
+        if req.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "Qwen/Qwen2.5-7B-Instruct"},
+                        {"id": "BAAI/bge-m3"},
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    def openai_missing_embed(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models/gpt-ok"):
+            return httpx.Response(200, json={"id": "gpt-ok"})
+        return httpx.Response(404, json={"error": "model not found"})
+
+    def gemini_missing_embed(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models/gemini-ok"):
+            return httpx.Response(200, json={"name": "models/gemini-ok"})
+        return httpx.Response(404, json={"error": "not found"})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(vllm_handler)) as c_vllm,
+        httpx.AsyncClient(transport=httpx.MockTransport(openai_missing_embed)) as c_oa,
+        httpx.AsyncClient(transport=httpx.MockTransport(gemini_missing_embed)) as c_gm,
+    ):
+        vllm_ok = OpenAIProvider(
+            api_key=None,
+            base_url="http://127.0.0.1:8001/v1",
+            model="Qwen/Qwen2.5-7B-Instruct",
+            embedding_model="BAAI/bge-m3",
+            provider_id="vllm",
+            locality=ProviderLocality.LOCAL,
+            client=c_vllm,
+        )
+        h_vllm_ok = await vllm_ok.health_check()
+        assert h_vllm_ok.healthy is True
+        assert vllm_paths == ["/v1/models"]
+
+        vllm_missing_emb = OpenAIProvider(
+            api_key=None,
+            base_url="http://127.0.0.1:8001/v1",
+            model="Qwen/Qwen2.5-7B-Instruct",
+            embedding_model="BAAI/missing-embed",
+            provider_id="vllm",
+            locality=ProviderLocality.LOCAL,
+            client=c_vllm,
+        )
+        h_vllm_bad = await vllm_missing_emb.health_check()
+        assert h_vllm_bad.healthy is False
+
+        oa_missing_emb = OpenAIProvider(
+            api_key=SecretStr("sk-oa"),
+            base_url="https://api.openai.com/v1",
+            model="gpt-ok",
+            embedding_model="missing-embed-v3",
+            client=c_oa,
+        )
+        assert (await oa_missing_emb.health_check()).healthy is False
+
+        gm_missing_emb = GeminiProvider(
+            api_key=SecretStr("gm-key"),
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model="models/gemini-ok",
+            embedding_model="models/missing-embed",
+            client=c_gm,
+        )
+        assert (await gm_missing_emb.health_check()).healthy is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_data",
+    [
+        [{"index": "not-an-int", "embedding": [0.1, 0.2]}],
+        [{"index": None, "embedding": [0.1, 0.2]}],
+        [{"index": True, "embedding": [0.1, 0.2]}],
+        [{"index": 0, "embedding": [True, 0.2]}],
+    ],
+)
+async def test_malformed_embedding_index_and_boolean_vectors_raise_provider_error(
+    bad_data: list[dict[str, Any]],
+) -> None:
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": "vendor/emb-v1", "data": bad_data})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        or_prov = OpenRouterProvider(
+            api_key=SecretStr("sk-or-test"),
+            base_url="https://openrouter.ai/api/v1",
+            embedding_model="vendor/emb-v1",
+            client=client,
+        )
+        oa_prov = OpenAIProvider(
+            api_key=SecretStr("sk-oa-test"),
+            base_url="https://api.openai.com/v1",
+            embedding_model="vendor/emb-v1",
+            client=client,
+        )
+        for prov in (or_prov, oa_prov):
+            with pytest.raises(ProviderError) as exc_info:
+                await prov.embed_with_metadata(["Module M04"])
+            assert exc_info.value.code == "AI_PROVIDER_INVALID_RESPONSE"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_genuinely_interleaved_concurrent_requests_repair_and_failure_isolation() -> None:
+    # Deterministic synchronization barriers (no sleep-based timing):
+    # - Run A enters first and waits until Run B (attempt 1) and Run C are both in flight.
+    # - Run B fails schema validation on attempt 1 (vendor/fallback-B1) and succeeds on bounded
+    #   repair attempt 2 (vendor/fallback-B2), while Run A finishes with vendor/fallback-A.
+    # - Run C fails with HTTP 503 while A and B are active.
+    run_a_entered = asyncio.Event()
+    run_b_attempt1_entered = asyncio.Event()
+    run_c_entered = asyncio.Event()
+    release_run_a = asyncio.Event()
+    run_b_attempts = 0
+
+    def valid_payload(summary: str) -> str:
+        return json.dumps(
+            {
+                "schema_version": "1.0",
+                "summary": summary,
+                "checked_source_count": 1,
+                "findings": [summary],
+                "source_references": [
+                    {
+                        "document_version_id": "11111111-1111-1111-1111-111111111111",
+                        "page_number": 1,
+                        "claim": summary,
+                    }
+                ],
+            }
+        )
+
+    async def interleaved_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal run_b_attempts
+        body = json.loads(req.content.decode("utf-8"))
+        user_prompt = body["messages"][-1]["content"]
+
+        if "NOTE_RUN_A" in user_prompt:
+            run_a_entered.set()
+            await asyncio.wait_for(release_run_a.wait(), timeout=5.0)
+            return httpx.Response(
+                200,
+                json={
+                    "model": "vendor/fallback-A",
+                    "choices": [{"message": {"role": "assistant", "content": valid_payload("Run A ok")}}],
+                },
+            )
+
+        if "NOTE_RUN_B" in user_prompt:
+            run_b_attempts += 1
+            if run_b_attempts == 1:
+                await asyncio.wait_for(run_a_entered.wait(), timeout=5.0)
+                run_b_attempt1_entered.set()
+                await asyncio.wait_for(run_c_entered.wait(), timeout=5.0)
+                return httpx.Response(
+                    200,
+                    json={
+                        "model": "vendor/fallback-B1",
+                        "choices": [{"message": {"role": "assistant", "content": '{"schema_version":"1.0"}'}}],
+                    },
+                )
+            release_run_a.set()
+            return httpx.Response(
+                200,
+                json={
+                    "model": "vendor/fallback-B2",
+                    "choices": [{"message": {"role": "assistant", "content": valid_payload("Run B repaired")}}],
+                },
+            )
+
+        if "NOTE_RUN_C" in user_prompt:
+            await asyncio.wait_for(run_b_attempt1_entered.wait(), timeout=5.0)
+            run_c_entered.set()
+            return httpx.Response(503, json={"error": "upstream overloaded"})
+
+        return httpx.Response(400)
+
+    def make_req(run_id: str, note: str) -> WorkflowExecuteRequest:
+        return WorkflowExecuteRequest(
+            run_id=run_id,
+            retry_epoch=1,
+            attempt_number=1,
+            workflow="source_grounding_check",
+            subject_id="33333333-3333-3333-3333-333333333333",
+            requested_by="44444444-4444-4444-4444-444444444444",
+            diagnostic_note=note,
+            authorized_sources=[
+                AuthorizedSourceContext(
+                    document_id="55555555-5555-5555-5555-555555555555",
+                    document_version_id="11111111-1111-1111-1111-111111111111",
+                    original_filename="pdm.pdf",
+                    mime_type="application/pdf",
+                    category="pdm",
+                    version_number=1,
+                    page_count=5,
+                )
+            ],
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(interleaved_handler)) as client:
+        shared_provider = OpenRouterProvider(
+            api_key=SecretStr("sk-or-test"),
+            base_url="https://openrouter.ai/api/v1",
+            model="vendor/requested-primary",
+            allow_fallbacks=True,
+            client=client,
+        )
+
+        async def run_stream(req: WorkflowExecuteRequest) -> list[dict[str, Any]]:
+            return [json.loads(line) async for line in stream_source_grounding_check(req, shared_provider)]
+
+        frames_a, frames_b, frames_c = await asyncio.gather(
+            run_stream(make_req("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "NOTE_RUN_A")),
+            run_stream(make_req("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "NOTE_RUN_B")),
+            run_stream(make_req("cccccccc-cccc-cccc-cccc-cccccccccccc", "NOTE_RUN_C")),
+        )
+
+    res_a = next(f for f in frames_a if f["frame_type"] == "result")["payload"]
+    res_b = next(f for f in frames_b if f["frame_type"] == "result")["payload"]
+    res_c = next(f for f in frames_c if f["frame_type"] == "result")["payload"]
+
+    assert res_a["status"] == "success"
+    assert res_a["metadata"]["provider"] == "openrouter"
+    assert res_a["metadata"]["model"] == "vendor/fallback-A"
+
+    assert res_b["status"] == "needs_review"
+    assert res_b["metadata"]["provider"] == "openrouter"
+    assert res_b["metadata"]["model"] == "vendor/fallback-B2"
+    repair_ev = next(
+        f for f in frames_b if f["frame_type"] == "event" and f["payload"]["event"] == "bounded_repair_succeeded"
+    )
+    assert repair_ev["payload"]["details"]["requested_model"] == "vendor/requested-primary"
+    assert repair_ev["payload"]["details"]["model"] == "vendor/fallback-B2"
+
+    # Run C failed before receiving any served model; it MUST NOT inherit A's or B's fallback model.
+    assert res_c["status"] == "failed"
+    assert res_c["metadata"]["provider"] == "openrouter"
+    assert res_c["metadata"]["model"] == "vendor/requested-primary"

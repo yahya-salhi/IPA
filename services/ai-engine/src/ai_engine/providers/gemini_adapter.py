@@ -209,7 +209,9 @@ class GeminiProvider:
         vectors: list[list[float]] = []
         for entry in raw_embeddings:
             values = entry.get("values") if isinstance(entry, dict) else None
-            if not isinstance(values, list) or not all(isinstance(v, (int, float)) for v in values):
+            if not isinstance(values, list) or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in values
+            ):
                 raise ProviderError(
                     "AI_PROVIDER_INVALID_RESPONSE",
                     "Vecteur d'embedding invalide retourné par Gemini.",
@@ -288,8 +290,12 @@ class GeminiProvider:
 
     async def health_check(self) -> ProviderHealth:
         probe_model = self.model_name
+        caps_sorted = sorted(self._capabilities, key=lambda c: c.value)
+        required_models = list(dict.fromkeys(m for m in (self._model, self._embed_model) if m))
         try:
-            await self._get_json(f"/models/{probe_model}", timeout=self._health_timeout)
+            for model_id in required_models:
+                normalized = model_id.removeprefix("models/")
+                await self._get_json(f"/models/{normalized}", timeout=self._health_timeout)
         except ProviderAuthenticationError:
             return ProviderHealth(
                 healthy=False,
@@ -297,7 +303,7 @@ class GeminiProvider:
                 model=probe_model,
                 is_mock=False,
                 locality=self.locality,
-                capabilities=sorted(self._capabilities, key=lambda c: c.value),
+                capabilities=caps_sorted,
                 detail="Clé API refusée par Google Gemini.",
             )
         except (ProviderTimeoutError, ProviderUnavailableError, ProviderError):
@@ -307,7 +313,7 @@ class GeminiProvider:
                 model=probe_model,
                 is_mock=False,
                 locality=self.locality,
-                capabilities=sorted(self._capabilities, key=lambda c: c.value),
+                capabilities=caps_sorted,
                 detail="Google Gemini inaccessible ou modèle introuvable.",
             )
 
@@ -317,7 +323,7 @@ class GeminiProvider:
             model=probe_model,
             is_mock=False,
             locality=self.locality,
-            capabilities=sorted(self._capabilities, key=lambda c: c.value),
+            capabilities=caps_sorted,
             detail="Fournisseur Google Gemini opérationnel.",
         )
 
@@ -433,7 +439,13 @@ class GeminiProvider:
                 "AI_PROVIDER_REQUEST_FAILED",
                 f"Gemini a refusé la requête (HTTP {response.status_code}).",
             )
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "Réponse JSON invalide ou malformée de Gemini.",
+            ) from exc
         if not isinstance(data, dict):
             raise ProviderError(
                 "AI_PROVIDER_INVALID_RESPONSE",

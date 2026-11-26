@@ -260,11 +260,6 @@ class EngineSettings(BaseSettings):
                 )
 
         # Validate each referenced provider's endpoints, credentials, and required models.
-        gen_providers = {
-            self.resolve_capability_provider(self.ai_text_provider),
-            self.resolve_capability_provider(self.ai_structured_provider),
-            self.resolve_capability_provider(self.ai_classification_provider),
-        }
         openrouter_caps = self.parse_openrouter_capabilities()
         if self.ai_embedding_provider is not None:
             embed_provider: str | None = self.ai_embedding_provider
@@ -279,16 +274,32 @@ class EngineSettings(BaseSettings):
         else:
             embed_provider = self.ai_provider
 
+        gen_cap_bindings = (
+            ("text_generation", self.ai_text_provider, self.ai_text_model),
+            ("structured_generation", self.ai_structured_provider, self.ai_structured_model),
+            ("classification", self.ai_classification_provider, self.ai_classification_model),
+        )
+
+        def _validate_provider_gen_models(provider_id: str, base_model_env: str) -> None:
+            for cap_key, cap_prov_attr, cap_model_attr in gen_cap_bindings:
+                if (
+                    provider_id == "openrouter"
+                    and openrouter_caps is not None
+                    and cap_key not in openrouter_caps
+                ):
+                    continue
+                if (
+                    self.resolve_capability_provider(cap_prov_attr) == provider_id
+                    and not self.resolve_generation_model(provider_id, cap_model_attr)
+                ):
+                    raise ValueError(
+                        f"{base_model_env} (or capability-specific model) is required when "
+                        f"{provider_id} is configured for capability '{cap_key}'."
+                    )
+
         if "ollama" in referenced:
             self.ollama_base_url = _validate_http_url(self.ollama_base_url, "OLLAMA_BASE_URL")
-            if (
-                "ollama" in gen_providers
-                and not self.resolve_generation_model("ollama", self.ai_text_model)
-                and not self.resolve_generation_model("ollama", self.ai_structured_model)
-            ):
-                raise ValueError(
-                    "OLLAMA_MODEL is required when Ollama is configured for generation (no default in code)."
-                )
+            _validate_provider_gen_models("ollama", "OLLAMA_MODEL")
             if embed_provider == "ollama" and not self.resolve_embedding_model("ollama"):
                 raise ValueError(
                     "EMBEDDING_MODEL is required when Ollama is configured for embeddings (no default in code)."
@@ -298,10 +309,7 @@ class EngineSettings(BaseSettings):
             self.openai_base_url = _validate_http_url(self.openai_base_url, "OPENAI_BASE_URL")
             if self.openai_api_key is None or not self.openai_api_key.get_secret_value().strip():
                 raise ValueError("OPENAI_API_KEY is required when OpenAI is configured.")
-            if "openai" in gen_providers and not self.resolve_generation_model("openai", self.ai_text_model) and not self.resolve_generation_model("openai", self.ai_structured_model):
-                raise ValueError(
-                    "OPENAI_MODEL (or capability-specific model) is required when OpenAI is configured for generation."
-                )
+            _validate_provider_gen_models("openai", "OPENAI_MODEL")
             if embed_provider == "openai" and not self.resolve_embedding_model("openai"):
                 raise ValueError(
                     "OPENAI_EMBEDDING_MODEL (or AI_EMBEDDING_MODEL) is required when OpenAI is configured for embeddings."
@@ -311,10 +319,7 @@ class EngineSettings(BaseSettings):
             self.gemini_base_url = _validate_http_url(self.gemini_base_url, "GEMINI_BASE_URL")
             if self.gemini_api_key is None or not self.gemini_api_key.get_secret_value().strip():
                 raise ValueError("GEMINI_API_KEY is required when Gemini is configured.")
-            if "gemini" in gen_providers and not self.resolve_generation_model("gemini", self.ai_text_model) and not self.resolve_generation_model("gemini", self.ai_structured_model):
-                raise ValueError(
-                    "GEMINI_MODEL (or capability-specific model) is required when Gemini is configured for generation."
-                )
+            _validate_provider_gen_models("gemini", "GEMINI_MODEL")
             if embed_provider == "gemini" and not self.resolve_embedding_model("gemini"):
                 raise ValueError(
                     "GEMINI_EMBEDDING_MODEL (or AI_EMBEDDING_MODEL) is required when Gemini is configured for embeddings."
@@ -329,10 +334,7 @@ class EngineSettings(BaseSettings):
                 or not self.anthropic_api_key.get_secret_value().strip()
             ):
                 raise ValueError("ANTHROPIC_API_KEY is required when Anthropic is configured.")
-            if not self.resolve_generation_model("anthropic", self.ai_text_model) and not self.resolve_generation_model("anthropic", self.ai_structured_model):
-                raise ValueError(
-                    "ANTHROPIC_MODEL (or capability-specific model) is required when Anthropic is configured."
-                )
+            _validate_provider_gen_models("anthropic", "ANTHROPIC_MODEL")
 
         if "openrouter" in referenced:
             self.openrouter_base_url = _validate_http_url(
@@ -343,29 +345,7 @@ class EngineSettings(BaseSettings):
                 or not self.openrouter_api_key.get_secret_value().strip()
             ):
                 raise ValueError("OPENROUTER_API_KEY is required when OpenRouter is configured.")
-            if (
-                "openrouter" in gen_providers
-                and not self.resolve_generation_model("openrouter", self.ai_text_model)
-                and not self.resolve_generation_model("openrouter", self.ai_structured_model)
-                and not self.resolve_generation_model("openrouter", self.ai_classification_model)
-            ):
-                raise ValueError(
-                    "OPENROUTER_MODEL (or capability-specific model) is required when OpenRouter is configured for generation."
-                )
-            for cap_key, cap_prov_attr, cap_model_attr in (
-                ("text_generation", self.ai_text_provider, self.ai_text_model),
-                ("structured_generation", self.ai_structured_provider, self.ai_structured_model),
-                ("classification", self.ai_classification_provider, self.ai_classification_model),
-            ):
-                cap_enabled = openrouter_caps is None or cap_key in openrouter_caps
-                if (
-                    cap_enabled
-                    and self.resolve_capability_provider(cap_prov_attr) == "openrouter"
-                    and not self.resolve_generation_model("openrouter", cap_model_attr)
-                ):
-                    raise ValueError(
-                        f"OPENROUTER_MODEL (or capability-specific model) is required for OpenRouter capability '{cap_key}'."
-                    )
+            _validate_provider_gen_models("openrouter", "OPENROUTER_MODEL")
             if (
                 self.ai_embedding_provider == "openrouter"
                 and openrouter_caps is not None
@@ -384,8 +364,7 @@ class EngineSettings(BaseSettings):
 
         if "vllm" in referenced:
             self.vllm_base_url = _validate_http_url(self.vllm_base_url, "VLLM_BASE_URL")
-            if "vllm" in gen_providers and not self.resolve_generation_model("vllm", self.ai_text_model) and not self.resolve_generation_model("vllm", self.ai_structured_model):
-                raise ValueError("VLLM_MODEL is required when vLLM is configured for generation.")
+            _validate_provider_gen_models("vllm", "VLLM_MODEL")
             if embed_provider == "vllm" and not self.resolve_embedding_model("vllm"):
                 raise ValueError(
                     "VLLM_EMBEDDING_MODEL (or AI_EMBEDDING_MODEL) is required when vLLM is configured for embeddings."

@@ -384,7 +384,13 @@ class AnthropicProvider:
                 "AI_PROVIDER_REQUEST_FAILED",
                 f"Anthropic a refusé la requête (HTTP {response.status_code}).",
             )
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "Réponse JSON invalide ou malformée d'Anthropic.",
+            ) from exc
         if not isinstance(data, dict):
             raise ProviderError(
                 "AI_PROVIDER_INVALID_RESPONSE",

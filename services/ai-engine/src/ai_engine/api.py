@@ -116,19 +116,45 @@ def create_app(
                 "capabilities": {},
             }
 
-        p_health = await current_registry.primary.health_check()
+        bound = current_registry.bound_providers()
+        health_by_provider_id: dict[int, Any] = {}
+        unhealthy_notes: list[str] = []
+        for bound_provider, bound_caps in bound:
+            p_res = await bound_provider.health_check()
+            health_by_provider_id[id(bound_provider)] = p_res
+            if not p_res.healthy:
+                caps_label = ", ".join(c.value for c in bound_caps) or "primary"
+                unhealthy_notes.append(
+                    f"{p_res.provider} ({caps_label}) : {p_res.detail or 'indisponible'}"
+                )
+
+        primary_health = health_by_provider_id[id(current_registry.primary)]
+        all_healthy = primary_health.healthy and not unhealthy_notes
+        capabilities_summary = current_registry.describe_capabilities()
+        for cap_key, cap_entry in capabilities_summary.items():
+            bound_for_cap = current_registry.get(ModelCapability(cap_key))
+            if bound_for_cap is not None and id(bound_for_cap) in health_by_provider_id:
+                cap_health = health_by_provider_id[id(bound_for_cap)]
+                cap_entry["healthy"] = cap_health.healthy
+                cap_entry["health_detail"] = cap_health.detail
+
+        detail_text = (
+            primary_health.detail
+            if all_healthy or not primary_health.healthy
+            else f"Fournisseur secondaire indisponible — {'; '.join(unhealthy_notes)}"
+        )
         return {
             "status": "ok",
             "ai_engine_enabled": True,
             "provider_health": {
-                "status": "healthy" if p_health.healthy else "unhealthy",
-                "provider": p_health.provider,
-                "model": p_health.model,
-                "is_mock": p_health.is_mock,
-                "runtime_version": p_health.runtime_version,
-                "detail": p_health.detail,
+                "status": "healthy" if all_healthy else "unhealthy",
+                "provider": primary_health.provider,
+                "model": primary_health.model,
+                "is_mock": primary_health.is_mock,
+                "runtime_version": primary_health.runtime_version,
+                "detail": detail_text,
             },
-            "capabilities": current_registry.describe_capabilities(),
+            "capabilities": capabilities_summary,
         }
 
     @api.post("/workflows/execute")

@@ -204,22 +204,30 @@ class OpenAIProvider:
                 "AI_PROVIDER_INVALID_RESPONSE",
                 "Réponse d'embeddings invalide du fournisseur OpenAI.",
             )
-        ordered = sorted(
-            (entry for entry in data if isinstance(entry, dict)),
-            key=lambda e: int(e.get("index", 0)),
-        )
-        if len(ordered) != len(texts):
-            raise ProviderError(
-                "AI_PROVIDER_INVALID_RESPONSE",
-                "Structure d'embeddings invalide retournée par OpenAI.",
-            )
+        indexed_entries: list[tuple[int, dict[str, Any]]] = []
+        for pos, entry in enumerate(data):
+            if not isinstance(entry, dict):
+                raise ProviderError(
+                    "AI_PROVIDER_INVALID_RESPONSE",
+                    f"Structure d'embeddings invalide retournée par '{self._provider_id}'.",
+                )
+            raw_idx = entry.get("index", pos)
+            if not isinstance(raw_idx, int) or isinstance(raw_idx, bool) or raw_idx < 0:
+                raise ProviderError(
+                    "AI_PROVIDER_INVALID_RESPONSE",
+                    f"Indice d'embedding invalide retourné par '{self._provider_id}'.",
+                )
+            indexed_entries.append((raw_idx, entry))
+        ordered = [entry for _, entry in sorted(indexed_entries, key=lambda pair: pair[0])]
         vectors: list[list[float]] = []
         for entry in ordered:
             vec = entry.get("embedding")
-            if not isinstance(vec, list) or not all(isinstance(v, (int, float)) for v in vec):
+            if not isinstance(vec, list) or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in vec
+            ):
                 raise ProviderError(
                     "AI_PROVIDER_INVALID_RESPONSE",
-                    "Vecteur d'embedding invalide retourné par OpenAI.",
+                    f"Vecteur d'embedding invalide retourné par '{self._provider_id}'.",
                 )
             vectors.append([float(v) for v in vec])
         return vectors
@@ -295,27 +303,49 @@ class OpenAIProvider:
 
     async def health_check(self) -> ProviderHealth:
         probe_model = self.model_name
-        try:
-            await self._get_json(f"/models/{probe_model}", timeout=self._health_timeout)
-        except ProviderAuthenticationError:
+        caps_sorted = sorted(self._capabilities, key=lambda c: c.value)
+        required_models = [m for m in (self._model, self._embed_model) if m]
+        # Preserve order while deduplicating if both point to the same ID.
+        unique_models = list(dict.fromkeys(required_models))
+        use_catalog_list = self._provider_id == "vllm" or any("/" in m for m in unique_models)
+
+        def _unhealthy(detail: str) -> ProviderHealth:
             return ProviderHealth(
                 healthy=False,
                 provider=self.provider_name,
                 model=probe_model,
                 is_mock=False,
                 locality=self._locality,
-                capabilities=sorted(self._capabilities, key=lambda c: c.value),
-                detail="Clé API refusée par le fournisseur.",
+                capabilities=caps_sorted,
+                detail=detail,
             )
+
+        try:
+            if use_catalog_list:
+                body = await self._get_json("/models", timeout=self._health_timeout)
+                models_raw = body.get("data")
+                if not isinstance(models_raw, list):
+                    return _unhealthy(
+                        f"Catalogue de modèles '{self.provider_name}' invalide (champ data absent)."
+                    )
+                available = {
+                    entry["id"]
+                    for entry in models_raw
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+                }
+                missing = [m for m in unique_models if m not in available]
+                if missing:
+                    return _unhealthy(
+                        f"Modèle(s) configuré(s) absent(s) du catalogue '{self.provider_name}' : {', '.join(missing)}."
+                    )
+            else:
+                for model_id in unique_models:
+                    await self._get_json(f"/models/{model_id}", timeout=self._health_timeout)
+        except ProviderAuthenticationError:
+            return _unhealthy("Clé API refusée par le fournisseur.")
         except (ProviderTimeoutError, ProviderUnavailableError, ProviderError):
-            return ProviderHealth(
-                healthy=False,
-                provider=self.provider_name,
-                model=probe_model,
-                is_mock=False,
-                locality=self._locality,
-                capabilities=sorted(self._capabilities, key=lambda c: c.value),
-                detail=f"Fournisseur '{self.provider_name}' inaccessible ou modèle introuvable.",
+            return _unhealthy(
+                f"Fournisseur '{self.provider_name}' inaccessible ou modèle introuvable."
             )
 
         return ProviderHealth(
@@ -324,7 +354,7 @@ class OpenAIProvider:
             model=probe_model,
             is_mock=False,
             locality=self._locality,
-            capabilities=sorted(self._capabilities, key=lambda c: c.value),
+            capabilities=caps_sorted,
             detail=f"Fournisseur '{self.provider_name}' opérationnel.",
         )
 
@@ -428,7 +458,13 @@ class OpenAIProvider:
                 "AI_PROVIDER_REQUEST_FAILED",
                 f"Le fournisseur '{self._provider_id}' a refusé la requête (HTTP {response.status_code}).",
             )
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                f"Réponse JSON invalide ou malformée du fournisseur '{self._provider_id}'.",
+            ) from exc
         if not isinstance(data, dict):
             raise ProviderError(
                 "AI_PROVIDER_INVALID_RESPONSE",

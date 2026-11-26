@@ -185,7 +185,7 @@ class OllamaProvider:
         result: list[list[float]] = []
         for vector in embeddings:
             if not isinstance(vector, list) or not all(
-                isinstance(v, (int, float)) for v in vector
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in vector
             ):
                 raise ProviderError(
                     "AI_PROVIDER_INVALID_RESPONSE",
@@ -407,7 +407,13 @@ class OllamaProvider:
                 "AI_PROVIDER_REQUEST_FAILED",
                 f"Le fournisseur local a refusé la requête (HTTP {response.status_code}).",
             )
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(
+                "AI_PROVIDER_INVALID_RESPONSE",
+                "Réponse JSON invalide ou malformée du fournisseur local.",
+            ) from exc
         if not isinstance(data, dict):
             raise ProviderError(
                 "AI_PROVIDER_INVALID_RESPONSE",
@@ -429,7 +435,10 @@ class OllamaProvider:
 
         if response.status_code >= 400:
             raise ProviderUnavailableError()
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderUnavailableError() from exc
         if not isinstance(data, dict):
             raise ProviderUnavailableError()
         return data
