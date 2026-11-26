@@ -47,10 +47,19 @@ class OpenRouterProvider:
     - Keeps provider identity distinct (`provider_name == 'openrouter'`).
     - Requires explicit model ID configuration and validates per-model declared
       capabilities rather than assuming all OpenRouter models support every task.
-    - Sends `provider.allow_fallbacks = False` by default (never silently routes
-      to another upstream model unless explicitly enabled and recorded).
-    - Sends `provider.data_collection = 'deny'` by default for data privacy.
-    - Tracks the actual model identifier served (`last_served_model`) for provenance.
+    - Sends `provider.allow_fallbacks = False` by default for chat/structured
+      generation (never silently routes to another upstream model unless
+      explicitly enabled and recorded).
+    - Always forces `provider.allow_fallbacks = False` on `/embeddings` and
+      rejects any served embedding model mismatch so incompatible vector spaces
+      can never mix inside a Ticket 07 index.
+    - Sends `provider.data_collection = 'deny'` by default as an OpenRouter
+      routing preference (requesting upstream providers that do not retain or
+      train on prompts). This is a gateway routing directive — NOT an absolute
+      privacy guarantee, because prompts still traverse OpenRouter and the
+      selected cloud upstream provider.
+    - Keeps configured (requested) model IDs strictly distinct from task-local
+      served model IDs (`configured_model_name` vs `model_name` / `last_served_model`).
     - Emits structured operational logs (rate limits, token usage, cost, routing
       policy) without ever logging API keys or prompt/response content.
     """
@@ -115,6 +124,13 @@ class OpenRouterProvider:
                 raise ValueError(
                     "OpenRouter embeddings capability requires OPENROUTER_EMBEDDING_MODEL."
                 )
+            if (
+                ModelCapability.CLASSIFICATION in declared_capabilities
+                and ModelCapability.STRUCTURED_GENERATION not in declared_capabilities
+            ):
+                raise ValueError(
+                    "OpenRouter classification capability requires structured_generation."
+                )
             self._capabilities = declared_capabilities
         else:
             caps: set[ModelCapability] = set()
@@ -142,10 +158,17 @@ class OpenRouterProvider:
 
     @property
     def configured_model_name(self) -> str:
+        """Configured (requested) generation model ID (or embedding model if embedding-only)."""
         return self._model or self._embed_model
 
     @property
+    def configured_embedding_model_name(self) -> str:
+        """Configured (requested) embedding model ID, strictly distinct from served model."""
+        return self._embed_model
+
+    @property
     def last_served_model(self) -> str | None:
+        """Most recently served generation model ID (task-local if observed in this task, else last seen)."""
         return self._served_model_var.get() or self._last_served_model
 
     @property
@@ -154,12 +177,15 @@ class OpenRouterProvider:
 
     @property
     def model_name(self) -> str:
-        """Returns the actual model identifier served in the current task when observed, else the configured model ID."""
-        return self.last_served_model or self.configured_model_name
+        """Task-local served model ID when observed in the current async task, else configured model ID.
+
+        Never leaks a fallback model served by a different concurrent or prior request.
+        """
+        return self._served_model_var.get() or self.configured_model_name
 
     @property
     def embedding_model_name(self) -> str:
-        return self.last_served_embedding_model or self._embed_model
+        return self._served_embed_model_var.get() or self._embed_model
 
     @property
     def allow_fallbacks(self) -> bool:
@@ -191,7 +217,8 @@ class OpenRouterProvider:
             is_mock=False,
             license_note=(
                 f"OpenRouter gateway/aggregator (allow_fallbacks={self._allow_fallbacks}, "
-                f"data_collection={self._data_collection}); upstream model terms apply."
+                f"data_collection={self._data_collection} routing preference — not an absolute "
+                "privacy guarantee); upstream model terms apply."
             ),
         )
 
@@ -222,6 +249,13 @@ class OpenRouterProvider:
             "data_collection": self._data_collection,
         }
 
+    def _embedding_routing_policy(self) -> dict[str, Any]:
+        """Embeddings always disable fallback routing so vector spaces can never mix."""
+        return {
+            "allow_fallbacks": False,
+            "data_collection": self._data_collection,
+        }
+
     def _verify_and_record_served_model(
         self,
         *,
@@ -235,7 +269,8 @@ class OpenRouterProvider:
             if isinstance(raw_served, str) and raw_served.strip()
             else requested_model
         )
-        if not self._allow_fallbacks and served_model != requested_model:
+        effective_allow_fallbacks = False if is_embedding else self._allow_fallbacks
+        if not effective_allow_fallbacks and served_model != requested_model:
             raise ProviderError(
                 "AI_PROVIDER_UNEXPECTED_MODEL_ROUTE",
                 (
@@ -271,7 +306,7 @@ class OpenRouterProvider:
                 "requested_model": requested_model,
                 "served_model": served_model,
                 "fallback_routed": served_model != requested_model,
-                "allow_fallbacks": self._allow_fallbacks,
+                "allow_fallbacks": False if operation == "embeddings" else self._allow_fallbacks,
                 "data_collection": self._data_collection,
                 "status_code": response.status_code,
                 "rate_limit_remaining": response.headers.get("x-ratelimit-remaining"),
@@ -364,7 +399,7 @@ class OpenRouterProvider:
         payload: dict[str, Any] = {
             "model": self._embed_model,
             "input": texts,
-            "provider": self._routing_policy(),
+            "provider": self._embedding_routing_policy(),
         }
         body, response = await self._post_json("/embeddings", payload, timeout=self._timeout)
         served = self._verify_and_record_served_model(
@@ -466,67 +501,78 @@ class OpenRouterProvider:
 
     async def health_check(self) -> ProviderHealth:
         probe_model = self.configured_model_name
-        try:
-            body, _resp = await self._get_json("/models", timeout=self._health_timeout)
-        except ProviderAuthenticationError:
+        caps_sorted = sorted(self._capabilities, key=lambda c: c.value)
+
+        def _unhealthy(detail: str) -> ProviderHealth:
             return ProviderHealth(
                 healthy=False,
                 provider=self.provider_name,
                 model=probe_model,
                 is_mock=False,
                 locality=self.locality,
-                capabilities=sorted(self._capabilities, key=lambda c: c.value),
-                detail="Clé API refusée par OpenRouter.",
-            )
-        except (ProviderTimeoutError, ProviderUnavailableError, ProviderError):
-            return ProviderHealth(
-                healthy=False,
-                provider=self.provider_name,
-                model=probe_model,
-                is_mock=False,
-                locality=self.locality,
-                capabilities=sorted(self._capabilities, key=lambda c: c.value),
-                detail="Passerelle OpenRouter inaccessible.",
+                capabilities=caps_sorted,
+                detail=detail,
             )
 
-        models_raw = body.get("data")
-        if isinstance(models_raw, list):
+        if self._model:
+            try:
+                body, _resp = await self._get_json("/models", timeout=self._health_timeout)
+            except ProviderAuthenticationError:
+                return _unhealthy("Clé API refusée par OpenRouter.")
+            except (ProviderTimeoutError, ProviderUnavailableError, ProviderError):
+                return _unhealthy("Passerelle OpenRouter inaccessible.")
+
+            models_raw = body.get("data")
+            if not isinstance(models_raw, list):
+                return _unhealthy("Catalogue de modèles OpenRouter invalide (champ data absent).")
             matching = next(
                 (
                     entry
                     for entry in models_raw
-                    if isinstance(entry, dict) and entry.get("id") == probe_model
+                    if isinstance(entry, dict) and entry.get("id") == self._model
                 ),
                 None,
             )
             if matching is None:
-                return ProviderHealth(
-                    healthy=False,
-                    provider=self.provider_name,
-                    model=probe_model,
-                    is_mock=False,
-                    locality=self.locality,
-                    capabilities=sorted(self._capabilities, key=lambda c: c.value),
-                    detail=f"Le modèle configuré '{probe_model}' est absent du catalogue OpenRouter.",
+                return _unhealthy(
+                    f"Le modèle configuré '{self._model}' est absent du catalogue OpenRouter."
                 )
-            supported_params = matching.get("supported_parameters")
-            if (
-                ModelCapability.STRUCTURED_GENERATION in self._capabilities
-                and isinstance(supported_params, list)
-                and "structured_outputs" not in supported_params
-                and "response_format" not in supported_params
-            ):
-                return ProviderHealth(
-                    healthy=False,
-                    provider=self.provider_name,
-                    model=probe_model,
-                    is_mock=False,
-                    locality=self.locality,
-                    capabilities=sorted(self._capabilities, key=lambda c: c.value),
-                    detail=(
-                        f"Le modèle OpenRouter '{probe_model}' ne déclare pas la prise en charge "
-                        "des sorties structurées (structured_outputs / response_format)."
-                    ),
+            if ModelCapability.STRUCTURED_GENERATION in self._capabilities:
+                supported_params = matching.get("supported_parameters")
+                if not isinstance(supported_params, list) or "structured_outputs" not in supported_params:
+                    return _unhealthy(
+                        f"Le modèle OpenRouter '{self._model}' ne déclare pas la prise en charge "
+                        "des sorties structurées JSON Schema (structured_outputs)."
+                    )
+
+        if ModelCapability.EMBEDDINGS in self._capabilities and self._embed_model:
+            try:
+                emb_body, _emb_resp = await self._get_json(
+                    "/embeddings/models",
+                    timeout=self._health_timeout,
+                )
+            except ProviderAuthenticationError:
+                return _unhealthy("Clé API refusée par OpenRouter.")
+            except (ProviderTimeoutError, ProviderUnavailableError, ProviderError):
+                return _unhealthy("Catalogue d'embeddings OpenRouter inaccessible.")
+
+            emb_models_raw = emb_body.get("data")
+            if not isinstance(emb_models_raw, list):
+                return _unhealthy(
+                    "Catalogue d'embeddings OpenRouter invalide (champ data absent)."
+                )
+            emb_match = next(
+                (
+                    entry
+                    for entry in emb_models_raw
+                    if isinstance(entry, dict) and entry.get("id") == self._embed_model
+                ),
+                None,
+            )
+            if emb_match is None:
+                return _unhealthy(
+                    f"Le modèle d'embeddings configuré '{self._embed_model}' est absent "
+                    "du catalogue d'embeddings OpenRouter."
                 )
 
         return ProviderHealth(
@@ -535,10 +581,10 @@ class OpenRouterProvider:
             model=probe_model,
             is_mock=False,
             locality=self.locality,
-            capabilities=sorted(self._capabilities, key=lambda c: c.value),
+            capabilities=caps_sorted,
             detail=(
                 f"Passerelle OpenRouter opérationnelle (allow_fallbacks={self._allow_fallbacks}, "
-                f"data_collection={self._data_collection})."
+                f"data_collection={self._data_collection} [préférence de routage])."
             ),
         )
 

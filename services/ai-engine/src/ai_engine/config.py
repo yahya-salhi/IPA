@@ -157,6 +157,10 @@ class EngineSettings(BaseSettings):
                     f"Unknown capability in OPENROUTER_CAPABILITIES: {token!r}. Allowed: ({allowed})."
                 )
             parsed.add(token)
+        if "classification" in parsed and "structured_generation" not in parsed:
+            raise ValueError(
+                "OPENROUTER_CAPABILITIES cannot include 'classification' without 'structured_generation'."
+            )
         return frozenset(parsed)
 
     def resolve_generation_model(self, provider: str, override: str | None = None) -> str | None:
@@ -348,6 +352,20 @@ class EngineSettings(BaseSettings):
                 raise ValueError(
                     "OPENROUTER_MODEL (or capability-specific model) is required when OpenRouter is configured for generation."
                 )
+            for cap_key, cap_prov_attr, cap_model_attr in (
+                ("text_generation", self.ai_text_provider, self.ai_text_model),
+                ("structured_generation", self.ai_structured_provider, self.ai_structured_model),
+                ("classification", self.ai_classification_provider, self.ai_classification_model),
+            ):
+                cap_enabled = openrouter_caps is None or cap_key in openrouter_caps
+                if (
+                    cap_enabled
+                    and self.resolve_capability_provider(cap_prov_attr) == "openrouter"
+                    and not self.resolve_generation_model("openrouter", cap_model_attr)
+                ):
+                    raise ValueError(
+                        f"OPENROUTER_MODEL (or capability-specific model) is required for OpenRouter capability '{cap_key}'."
+                    )
             if (
                 self.ai_embedding_provider == "openrouter"
                 and openrouter_caps is not None

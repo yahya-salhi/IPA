@@ -43,6 +43,7 @@ REPAIR_SYSTEM_PROMPT = (
 class DiagnosticState(TypedDict, total=False):
     request: WorkflowExecuteRequest
     validated_output: dict[str, Any] | None
+    served_model: str | None
     repair_attempts: int
     last_raw_output: str | None
     last_validation_error: str | None
@@ -197,15 +198,19 @@ def build_source_grounding_graph(provider: Provider) -> Any:
             }
 
         output_dict = output.model_dump()
+        served_model = provider.model_name
+        requested_model = getattr(provider, "configured_model_name", served_model)
         return {
             "validated_output": output_dict,
+            "served_model": served_model,
             "status": "success",
             "node_events": [
                 {
                     "event": "model_output_validated",
                     "details": {
                         "provider": provider.provider_name,
-                        "model": provider.model_name,
+                        "requested_model": requested_model,
+                        "model": served_model,
                         "is_mock": provider.is_mock,
                         "proposed_citations_count": len(output.source_references),
                     },
@@ -276,15 +281,21 @@ def build_source_grounding_graph(provider: Provider) -> Any:
             ).model_dump()
         )
         repaired_dict = repaired.model_dump()
+        served_model = provider.model_name
+        requested_model = getattr(provider, "configured_model_name", served_model)
         return {
             "repair_attempts": 1,
             "validated_output": repaired_dict,
+            "served_model": served_model,
             "warnings": warnings,
             "status": "needs_review",
             "node_events": [
                 {
                     "event": "bounded_repair_succeeded",
                     "details": {
+                        "provider": provider.provider_name,
+                        "requested_model": requested_model,
+                        "model": served_model,
                         "proposed_citations_count": len(repaired.source_references),
                     },
                 }
@@ -446,7 +457,7 @@ async def stream_source_grounding_check(
     metadata = AgentMetadata(
         workflow=request.workflow,
         provider=provider.provider_name,
-        model=provider.model_name,
+        model=final_state.get("served_model") or provider.model_name,
         runtime_version="mock-1.0" if provider.is_mock else None,
         is_mock=provider.is_mock,
         prompt_version=PROMPT_VERSION,

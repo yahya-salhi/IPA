@@ -81,13 +81,21 @@ class ProviderRegistry:
                 "is_mock": provider.is_mock,
             }
             if isinstance(provider, OpenRouterProvider):
-                entry["gateway"] = True
-                entry["configured_model"] = (
-                    provider.embedding_model_name
-                    if capability == ModelCapability.EMBEDDINGS and provider.embedding_model_name
+                is_embed = capability == ModelCapability.EMBEDDINGS
+                configured = (
+                    provider.configured_embedding_model_name
+                    if is_embed
                     else provider.configured_model_name
                 )
-                entry["allow_fallbacks"] = provider.allow_fallbacks
+                entry["model"] = configured
+                entry["gateway"] = True
+                entry["configured_model"] = configured
+                entry["last_served_model"] = (
+                    provider.last_served_embedding_model
+                    if is_embed
+                    else provider.last_served_model
+                )
+                entry["allow_fallbacks"] = False if is_embed else provider.allow_fallbacks
                 entry["data_collection"] = provider.data_collection
             summary[capability.value] = entry
         return summary

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Literal
@@ -31,6 +32,8 @@ from ai_engine.providers import (
     UnsupportedCapabilityError,
     build_provider_registry,
 )
+from ai_engine.workflows import WorkflowExecuteRequest, stream_source_grounding_check
+from ai_engine.workflows.contracts import AuthorizedSourceContext
 
 # ---------------------------------------------------------------------------
 # 1. Provider selection & independent per-capability routing
@@ -204,6 +207,32 @@ def test_cloud_providers_disabled_by_default_per_spec4_policy(cloud_provider: st
                 "OPENROUTER_EMBEDDING_MODEL": "vendor/embed-x",
             },
             "conflicts with OPENROUTER_CAPABILITIES",
+        ),
+        (
+            {
+                "AI_PROVIDER": "openrouter",
+                "OPENROUTER_API_KEY": "sk-or-test",
+                "OPENROUTER_MODEL": "vendor/model-x",
+                "OPENROUTER_CAPABILITIES": "text_generation,classification",
+            },
+            "cannot include 'classification' without 'structured_generation'",
+        ),
+        (
+            {
+                "AI_PROVIDER": "openrouter",
+                "OPENROUTER_API_KEY": "sk-or-test",
+                "AI_TEXT_MODEL": "vendor/text-only-x",
+            },
+            "capability 'structured_generation'",
+        ),
+        (
+            {
+                "AI_PROVIDER": "openrouter",
+                "OPENROUTER_API_KEY": "sk-or-test",
+                "OPENROUTER_MODEL": "vendor/model-x",
+                "OPENROUTER_DATA_COLLECTION": "invalid_policy",
+            },
+            "Input should be 'deny' or 'allow'",
         ),
     ],
 )
@@ -1004,3 +1033,203 @@ async def test_openrouter_explicit_embeddings_preserves_distinct_five_tuple_and_
     # Embedding call must NOT clobber the generation model provenance.
     assert provider.model_name == "vendor/openrouter-gen-v1"
     assert provider.embedding_model_name == "vendor/openrouter-embed-v1"
+    assert provider.configured_embedding_model_name == "vendor/openrouter-embed-v1"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_embeddings_always_forbid_fallback_routing_and_validate_embeddings_catalog() -> None:
+    observed_embed_payloads: list[dict[str, Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/embeddings"):
+            observed_embed_payloads.append(json.loads(req.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "model": "vendor/unexpected-fallback-embed",
+                    "data": [{"index": 0, "embedding": [0.1, 0.2, 0.3]}],
+                },
+            )
+        if req.url.path.endswith("/models") and not req.url.path.endswith("/embeddings/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "vendor/gen-v1",
+                            "supported_parameters": ["structured_outputs", "response_format"],
+                        }
+                    ]
+                },
+            )
+        if req.url.path.endswith("/embeddings/models"):
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "vendor/real-embed-v1"}]},
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        # Even when allow_fallbacks=True for generation, /embeddings MUST disable fallbacks.
+        provider = OpenRouterProvider(
+            api_key=SecretStr("sk-or-key"),
+            base_url="https://openrouter.ai/api/v1",
+            model="vendor/gen-v1",
+            embedding_model="vendor/real-embed-v1",
+            allow_fallbacks=True,
+            data_collection="deny",
+            client=client,
+        )
+        with pytest.raises(ProviderError) as exc_info:
+            await provider.embed_with_metadata(["Module M04"])
+        assert exc_info.value.code == "AI_PROVIDER_UNEXPECTED_MODEL_ROUTE"
+        assert observed_embed_payloads[0]["provider"] == {
+            "allow_fallbacks": False,
+            "data_collection": "deny",
+        }
+
+        # Health check validates BOTH /models and /embeddings/models.
+        ok_health = await provider.health_check()
+        assert ok_health.healthy is True
+
+        missing_embed_provider = OpenRouterProvider(
+            api_key=SecretStr("sk-or-key"),
+            base_url="https://openrouter.ai/api/v1",
+            model="vendor/gen-v1",
+            embedding_model="vendor/missing-embed-v1",
+            client=client,
+        )
+        bad_health = await missing_embed_provider.health_check()
+        assert bad_health.healthy is False
+        assert "catalogue d'embeddings" in (bad_health.detail or "")
+
+        # Registry describe_capabilities keeps embedding allow_fallbacks=False and configured_model distinct.
+        registry = ProviderRegistry.from_single_provider(provider)
+        summary = registry.describe_capabilities()
+        assert summary["embeddings"]["allow_fallbacks"] is False
+        assert summary["embeddings"]["configured_model"] == "vendor/real-embed-v1"
+        assert summary["structured_generation"]["allow_fallbacks"] is True
+
+
+@pytest.mark.asyncio
+async def test_openrouter_health_check_fails_closed_on_malformed_catalog_or_response_format_only() -> None:
+    def malformed_catalog(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"unexpected": "shape"})
+
+    def response_format_only_catalog(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "vendor/json-object-only",
+                        "supported_parameters": ["temperature", "response_format"],
+                    }
+                ]
+            },
+        )
+
+    def missing_params_catalog(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "vendor/no-params-field"}]})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(malformed_catalog)) as c_malformed,
+        httpx.AsyncClient(transport=httpx.MockTransport(response_format_only_catalog)) as c_rf_only,
+        httpx.AsyncClient(transport=httpx.MockTransport(missing_params_catalog)) as c_no_params,
+    ):
+        for client, model_id in (
+            (c_malformed, "vendor/any"),
+            (c_rf_only, "vendor/json-object-only"),
+            (c_no_params, "vendor/no-params-field"),
+        ):
+            prov = OpenRouterProvider(
+                api_key=SecretStr("sk-or-key"),
+                base_url="https://openrouter.ai/api/v1",
+                model=model_id,
+                client=client,
+            )
+            health = await prov.health_check()
+            assert health.healthy is False
+
+
+@pytest.mark.asyncio
+async def test_openrouter_served_model_provenance_is_isolated_per_task_and_preserved_in_langgraph() -> None:
+    def fallback_handler(_req: httpx.Request) -> httpx.Response:
+        out = {
+            "schema_version": "1.0",
+            "summary": "Vérification d'ancrage réussie.",
+            "checked_source_count": 1,
+            "findings": ["Source vérifiée."],
+            "source_references": [
+                {
+                    "document_version_id": "11111111-1111-1111-1111-111111111111",
+                    "page_number": 1,
+                    "claim": "Objectif M04 vérifié.",
+                }
+            ],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "vendor/actual-fallback-served",
+                "choices": [{"message": {"role": "assistant", "content": json.dumps(out)}}],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as client:
+        prov = OpenRouterProvider(
+            api_key=SecretStr("sk-or-test"),
+            base_url="https://openrouter.ai/api/v1",
+            model="vendor/requested-primary",
+            allow_fallbacks=True,
+            client=client,
+        )
+        req = WorkflowExecuteRequest(
+            run_id="22222222-2222-2222-2222-222222222222",
+            retry_epoch=1,
+            attempt_number=1,
+            workflow="source_grounding_check",
+            subject_id="33333333-3333-3333-3333-333333333333",
+            requested_by="44444444-4444-4444-4444-444444444444",
+            authorized_sources=[
+                AuthorizedSourceContext(
+                    document_id="55555555-5555-5555-5555-555555555555",
+                    document_version_id="11111111-1111-1111-1111-111111111111",
+                    original_filename="pdm.pdf",
+                    mime_type="application/pdf",
+                    category="pdm",
+                    version_number=1,
+                    page_count=5,
+                )
+            ],
+        )
+        frames = [json.loads(line) async for line in stream_source_grounding_check(req, prov)]
+
+        # 1. LangGraph ResultFrame preserves the actual served model in metadata,
+        #    and model_output_validated preserves BOTH requested_model and served model distinctly.
+        result_frame = next(f for f in frames if f["frame_type"] == "result")
+        assert result_frame["payload"]["metadata"]["provider"] == "openrouter"
+        assert result_frame["payload"]["metadata"]["model"] == "vendor/actual-fallback-served"
+
+        ev = next(
+            f
+            for f in frames
+            if f["frame_type"] == "event" and f["payload"]["event"] == "model_output_validated"
+        )
+        assert ev["payload"]["details"]["requested_model"] == "vendor/requested-primary"
+        assert ev["payload"]["details"]["model"] == "vendor/actual-fallback-served"
+
+        # 2. An independent concurrent/subsequent task MUST NOT inherit Request A's fallback model.
+        async def inspect_in_fresh_task() -> tuple[str, str, str | None]:
+            return prov.configured_model_name, prov.model_name, prov.last_served_model
+
+        configured, task_model, last_served = await asyncio.create_task(inspect_in_fresh_task())
+        assert configured == "vendor/requested-primary"
+        assert task_model == "vendor/requested-primary"
+        assert last_served == "vendor/actual-fallback-served"
+
+        # 3. Capability summary keeps configured model distinct from last_served_model.
+        summary = ProviderRegistry.from_single_provider(prov).describe_capabilities()
+        assert summary["structured_generation"]["model"] == "vendor/requested-primary"
+        assert summary["structured_generation"]["configured_model"] == "vendor/requested-primary"
+        assert summary["structured_generation"]["last_served_model"] == "vendor/actual-fallback-served"
