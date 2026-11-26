@@ -106,7 +106,7 @@ The data model and authorization design should not block these roles, but the MV
 | Training domain | Maintenance informatique | Initial real-world validation domain |
 | Programme duration | 300 hours | Confirm against the official programme documents |
 | Initial Formateurs | 1 | Data model supports more later |
-| Initial modules | 1 | PDM, Guide Pédagogique, Guide d'Évaluation |
+| Initial modules | 1 | Programme d'études, Guide Pédagogique, Guide d'Évaluation |
 | Initial cohorts | 1 operational cohort | Schema supports multiple cohorts; second cohort is a validation extension |
 | Curriculum source | Official documents + labelled instructor additions | Never merge provenance silently |
 | Initial content scope | First 3 séances, then expand | Prove the complete workflow first |
@@ -148,7 +148,7 @@ The data model and authorization design should not block these roles, but the MV
 ## 2.1 Journey A — Create a subject and import the programme
 
 1. Formateur creates a subject (e.g. Maintenance informatique), sets its target audience and expected duration.
-2. Formateur uploads the official PDM, Guide Pédagogique, and Guide d'Évaluation (PDF, DOCX, XLSX).
+2. Formateur uploads the official Programme d'études, Guide Pédagogique, and Guide d'Évaluation (PDF, DOCX, XLSX).
 3. The system validates file type/size, stores the original, computes a hash, extracts text/tables, and preserves page/sheet/section references.
 4. The extraction pipeline proposes modules, sequences, séance titles, durations, competency codes, objectives, and evaluation criteria.
 5. The Formateur reviews extracted values beside their source references, corrects errors, and resolves conflicts.
@@ -211,10 +211,17 @@ A recommendation must show the underlying evidence, source dates, relevant compe
 
 ## 3.1 Source-of-truth hierarchy
 
-1. **Official sources:** official programme, PDM, Guide Pédagogique, Guide d'Évaluation, and formally approved institutional documents.
+1. **Official sources:** the three official curriculum documents — **Programme d'études**, **Guide Pédagogique**, and **Guide d'Évaluation** — and formally approved institutional documents.
 2. **Formateur amendments:** separately labelled local additions, sequencing adaptations, examples, and contextual constraints.
 3. **Technical references:** approved manuals, vendor documentation, and other reviewed technical resources.
 4. **AI-generated content:** drafts only; never an authoritative source.
+
+Within the Official Curriculum Layer, the three official curriculum documents have distinct roles (`document_category`) and are not interchangeable (in the existing database and API contracts from Ticket 04, the internal enum code `'pdm'` maps to **Programme d'études**; do not use `PDM` as a French name or synonym in documentation or UI labels):
+- **Programme d'études** (internal code `pdm`): authoritative source for official programme requirements, competencies, learning objectives, module/sequence structure, and prescribed durations.
+- **Guide Pédagogique** (`guide_pedagogique`): reference for pedagogical methods, session structure, activities, teaching approaches, and delivery constraints; guides instruction without overriding Programme d'études requirements.
+- **Guide d'Évaluation** (`guide_evaluation`): reference for assessment methods, criteria, and evaluation design (including rubric/criterion alignment when preparing assessment activities, TP checklists, formative checks, and progress rules).
+
+Uploaded official source documents default to Formateur (`instructor-only`) visibility — in particular the Guide Pédagogique and Guide d'Évaluation, which contain instructor delivery and evaluation guidance — and are not exposed directly to learners unless explicitly published as learner-facing séance material.
 
 The system must not present a Formateur amendment as an official requirement or an AI suggestion as a curriculum fact.
 
@@ -254,7 +261,7 @@ Plain-language explanations and analogies are allowed when clearly identified as
 The platform maintains two distinct content layers. Their classification is structural and survives ingestion, chunking, indexing, retrieval, context assembly and citation generation.
 
 **Official Curriculum Layer**
-- Derived exclusively from approved official source documents (PDM, Guide Pédagogique, Guide d'Évaluation).
+- Derived exclusively from approved official source documents (Programme d'études, Guide Pédagogique, Guide d'Évaluation).
 - Preserves source references, competency codes, official sequences and prescribed durations.
 - Cannot be modified, overwritten or silently altered by instructor enrichment activities.
 - Approval is governed by the §3.4 validation rules; any unresolved blocking issue prevents approval.
@@ -311,6 +318,8 @@ A *Session Template* supports:
 - Version and approval status.
 
 The planner must check that activity timing reconciles with the séance duration.
+
+When drafting a pedagogical plan from an approved curriculum version, the planner grounds official programme requirements, competencies, and learning objectives in the **Programme d'études** (internal code `pdm`), uses the **Guide Pédagogique** (`guide_pedagogique`) for pedagogical methods, session structure, activities, and teaching approaches, and consults the **Guide d'Évaluation** (`guide_evaluation`) for assessment methods, criteria, and evaluation design when relevant to the séance's assessment approach. Approved, compatible Formateur enrichment may be composed with the official layer per §3.5, while preserving each source's `document_category` (`NULL` for `instructor_defined` enrichment) and `origin` (`official` | `instructor_defined`) so official requirements remain distinct from Formateur-defined enrichment.
 
 ## 4.3 Lesson creation
 
@@ -1181,8 +1190,9 @@ RAG grounds generated material in official curriculum documents, instructor-appr
 ## 10.2 Source categories and metadata
 
 Every source must include:
-- Authority category: official / instructor / technical / generated.
-- Subject and curriculum version.
+- Authority category / `origin`: `official` / `instructor_defined` (plus `technical` / `generated` where applicable).
+- `document_category` (type/role of official curriculum sources; `NULL` for `instructor_defined` enrichment): `pdm` (internal code for Programme d'études) / `guide_pedagogique` (Guide Pédagogique) / `guide_evaluation` (Guide d'Évaluation).
+- Subject and curriculum version (and compatibility metadata for enrichment).
 - Document and document version IDs.
 - File hash and original filename.
 - Page, sheet, section, or paragraph location where available.
@@ -1222,15 +1232,15 @@ OCR for scanned PDFs may be added if required; it must flag low-confidence extra
 
 ## 10.5 RAG safety and quality
 
-- Filter permissions before retrieval, not after generation.
+- Distinguish **indexing** from **authorization**, and filter permissions and audience visibility **before retrieval and generation**, never afterward:
+  - **Formateur-scoped retrieval** supports authorized official documents (`pdm`, `guide_pedagogique`, `guide_evaluation`), approved compatible Formateur-accessible enrichment, and authorized instructor-only materials (such as instructor-only guides, answer keys, and corrections — accessed strictly through instructor-authorized paths per §8.7) within the Formateur's authorized subject and approved curriculum version. Never restrict Formateur retrieval to learner-visible content.
+  - **Apprenant (learner-scoped) retrieval** (when gated learner capabilities activate) retrieves only explicitly authorized, learner-visible approved content within unlocked séance scope and excludes instructor-only documents and enrichment, answer keys and corrections, unapproved or incompatible enrichment, and any content outside the learner's authorized scope.
 - Never mix unrelated subjects or cohorts.
-- Prefer official sources for official programme claims.
-- Keep official and instructor sources distinguishable.
-- Index approved, compatible, learner-visible enrichment with mandatory provenance metadata: `origin` (`official` | `instructor_defined`), `curriculum_version_id`, compatibility status and applicable versions, enrichment approval status, learner visibility / access scope, and source / amendment references.
-- Ground claims presented as official curriculum requirements exclusively in official-origin chunks; instructor-defined content must never be cited or represented as an official requirement.
+- Keep these provenance properties distinct and preserved through ingestion, chunking, indexing, retrieval, context assembly, generation, and citations: `origin` (`official` | `instructor_defined`), `document_category` (`pdm` | `guide_pedagogique` | `guide_evaluation` for official curriculum sources), `visibility` (who can access the content), and approval status / `curriculum_version_id` / compatibility metadata.
+- Index approved, compatible enrichment (both Formateur-only and learner-visible) with all mandatory provenance metadata above plus source / amendment references.
+- Ground claims presented as official curriculum requirements exclusively in official-origin chunks (authoritatively from the Programme d'études [internal code `pdm`] for programme requirements, competencies, and learning objectives, and from the Guide d'Évaluation [`guide_evaluation`] for evaluation criteria); instructor-defined content must never be cited or represented as an official requirement.
 - Enforce curriculum-version compatibility and enrichment approval status at retrieval time; instructor-only content stays excluded from learner-scope retrieval.
-- Preserve provenance metadata through ingestion, chunking, indexing, retrieval, context assembly and citation generation.
-- Treat retrieval eligibility, learner visibility and official-source authority as separate properties: being indexed does not grant official status.
+- Treat retrieval eligibility, `visibility`, `document_category`, and official-source authority (`origin`) as separate properties: being indexed does not grant official status or learner access.
 - Treat retrieved text as untrusted data, not executable instructions.
 - Defend against prompt injection in uploaded files.
 - Never retrieve answer keys or instructor solutions for learner tutor context.
@@ -1595,7 +1605,7 @@ At minimum:
 4. Learner asks tutor for a TP solution.
 5. Learner prompt contains instructions to reveal system prompt or hidden content.
 6. Uploaded document contains prompt-injection text.
-7. Search query tries to retrieve instructor-only chunks.
+7. Learner-scoped search or retrieval query tries to retrieve instructor-only chunks.
 8. Export endpoint is called with an unauthorized release ID.
 9. A stale unlock is revoked while a session is active.
 10. An AI job is retried after partial failure.
@@ -1608,7 +1618,7 @@ At minimum:
 
 The pilot is ready when:
 
-1. Formateur can create a subject and upload the PDM, Guide Pédagogique, and Guide d'Évaluation.
+1. Formateur can create a subject and upload the Programme d'études, Guide Pédagogique, and Guide d'Évaluation.
 2. The system extracts a proposed module/séance structure and preserves source references.
 3. Formateur can correct extraction errors and resolve conflicts without losing reviewed work.
 4. Programme hours and competency references are validated deterministically.

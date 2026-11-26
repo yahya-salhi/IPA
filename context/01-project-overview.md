@@ -2,7 +2,7 @@
 
 ## About the Project
 
-The Intelligent Pedagogical Assistant (IPA) is an instructor-centred platform for vocational IT training (*formation professionnelle en informatique*). It is built to handle **any module the Formateur teaches**: the Formateur creates a subject, uploads its official documents (PDM, Guide Pédagogique, Guide d'Évaluation), and IPA converts them into a reviewable curriculum structure, helps prepare coherent lesson packs and practical work (*TP*), supports controlled publication to learners, and builds an evidence-based view of competency development. Subjects, curriculum versions, modules, séances, and competencies are all generic, multi-module entities — nothing in the platform is tied to a single topic.
+The Intelligent Pedagogical Assistant (IPA) is an instructor-centred platform for vocational IT training (*formation professionnelle en informatique*). It is built to handle **any module the Formateur teaches**: the Formateur creates a subject, uploads its official documents (Programme d'études, Guide Pédagogique, Guide d'Évaluation), and IPA converts them into a reviewable curriculum structure, helps prepare coherent lesson packs and practical work (*TP*), supports controlled publication to learners, and builds an evidence-based view of competency development. Subjects, curriculum versions, modules, séances, and competencies are all generic, multi-module entities — nothing in the platform is tied to a single topic.
 
 IPA is not a generic chatbot and must not become an autonomous teacher, examiner, or certification authority. Its value comes from combining:
 
@@ -97,8 +97,8 @@ Capabilities activate in stages, each stage requiring its tests to pass first:
                                       audience and planned hours.
 
 /formateur/subjects/[subjectId]/curriculum
-                                    → Curriculum Studio — upload PDM, Guide
-                                      Pédagogique, Guide d'Évaluation; source
+                                    → Curriculum Studio — upload Programme d'études,
+                                      Guide Pédagogique, Guide d'Évaluation; source
                                       version history; extracted curriculum tree
                                       with side-by-side source references;
                                       official vs Formateur amendment
@@ -227,7 +227,7 @@ A back link to `/apprenant/sessions` appears on the session detail page.
 
 ### Curriculum Import & Approval (Journey A)
 
-- **Upload:** at the Curriculum Studio, the Formateur uploads the official PDM, Guide Pédagogique and Guide d'Évaluation (PDF, DOCX, XLSX). Files are validated, hashed, versioned and stored outside the public web root.
+- **Upload:** at the Curriculum Studio, the Formateur uploads the official Programme d'études, Guide Pédagogique and Guide d'Évaluation (PDF, DOCX, XLSX). Files are validated, hashed, versioned and stored outside the public web root.
 - **Extraction:** the pipeline proposes modules, sequences, séance titles and durations, competency codes, objectives and evaluation criteria — each beside its page/sheet/section reference.
 - **Conflict & uncertainty handling:** contradictory, incomplete or unreadable sources are flagged with competing references where possible; nothing is silently chosen and no official requirement is invented.
 - **Deterministic validation:** module/sequence hours reconcile deterministically against official approved totals when stated with source provenance (discrepancies with Formateur-entered `subjects.planned_hours` are flagged separately as warnings, `D-15`); missing, duplicate or untraceable competency codes are detected.
@@ -285,7 +285,7 @@ A back link to `/apprenant/sessions` appears on the session detail page.
 ### Subjects, Curriculum & Sources
 
 - Subjects are generic entities; each holds multiple curriculum versions (unique per subject + version number).
-- Official source documents (PDM, Guide Pédagogique, Guide d'Évaluation) are immutable once stored; a replacement creates a new source version with hash and parser version recorded.
+- Official source documents (Programme d'études, Guide Pédagogique, Guide d'Évaluation) are immutable once stored; a replacement creates a new source version with hash and parser version recorded.
 - Extracted curriculum data (modules, sequences, competencies, objectives) is a proposal until reviewed and approved.
 - Instructor enrichment is recorded as separately versioned Formateur amendments (author, date, reason, affected sessions, lifecycle status, pinned curriculum version, compatibility confirmations) — never merged into official content.
 - Every generated artefact stores the exact curriculum and source versions used.
@@ -345,7 +345,7 @@ A back link to `/apprenant/sessions` appears on the session detail page.
 - Upload, hashing, versioning and protected storage of official documents; extraction proposals with page/section references.
 - Formateur review and correction beside source references; conflict flags; deterministic hour/competency validation; approval gates all planning.
 - Labelled Formateur amendments and version progression; version comparison.
-- Grounded retrieval: structural/semantic chunking, pgvector with visibility metadata, authorization-filtered retrieval, instructor-only exclusion, known-corpus test set.
+- Grounded retrieval: structural/semantic chunking, pgvector with visibility metadata, authorization-filtered retrieval, learner-scope instructor-only exclusion (with Formateur-scoped access to approved official sources and compatible enrichment), known-corpus test set.
 
 **Séance packs** (tickets 08–12)
 

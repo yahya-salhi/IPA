@@ -72,13 +72,17 @@ Drizzle has no first-class vector operators — vector search goes through `sql`
 ```typescript
 import { sql } from "drizzle-orm";
 
-// Scope/visibility filtering happens BEFORE this query (ticket 07)
-const rows = await db.execute(sql`
-  SELECT id, content, metadata
-  FROM source_chunks
+// Learner retrieval queries ONLY the privilege-restricted view (hardcoded visibility = 'apprenant')
+// with server-verified scope applied BEFORE vector ranking (ticket 07).
+// Formateur retrieval uses a separate repository module (never shared with learner paths).
+const rows = await learnerDb.execute(sql`
+  SELECT id, content, location, origin, document_category, metadata_json
+  FROM learner_eligible_source_chunks
   WHERE subject_id = ${subjectId}
-    AND document_version_id IN ${approvedVersionIds}
-    AND visibility = 'student'
+    AND curriculum_version_id = ${approvedCurriculumVersionId}
+    AND embedding_provider = ${embeddingProvider}
+    AND embedding_model = ${embeddingModel}
+    AND embedding_dimensions = ${embeddingDimensions}
   ORDER BY embedding <=> ${vectorLiteral}::vector
   LIMIT ${k}
 `);

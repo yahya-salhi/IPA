@@ -123,9 +123,9 @@ Implemented slice by slice: tables land with the workflow that needs them — no
 
 ### 2. Curriculum & sources (tickets 04–05, 07)
 
-- **`source_documents`** — `id`, `subject_id`, `category` (official / instructor / technical), `title`, `original_filename`, `mime_type`, `storage_key`, `sha256`, `visibility`
+- **`source_documents`** — `id`, `subject_id`, `category` (Programme d'études [legacy internal enum code `pdm`] / `guide_pedagogique` = Guide Pédagogique / `guide_evaluation` = Guide d'Évaluation), `title`, `original_filename`, `mime_type`, `storage_key`, `sha256`, `visibility` (`formateur` / `apprenant`, defaulting to `formateur`)
 - **`source_document_versions`** — `id`, `document_id`, `version_number`, `extraction_status`, `extracted_at`, `parser_version`
-- **`source_chunks`** — `id`, `document_version_id`, `chunk_index`, `page_number`, `section`, `content`, `embedding` (pgvector), `visibility`, `metadata` (incl. `origin` = official / instructor_defined, pinned curriculum version, compatibility, approval status, learner scope, source/amendment references)
+- **`source_chunks`** — `id`, `document_version_id`, `chunk_index`, `page_number`, `section`, `content`, `embedding` (pgvector, unconstrained `vector` + `embedding_provider`/`embedding_model`/`embedding_dimensions`/`is_mock`), `visibility` (`formateur` / `apprenant`), `metadata` (keeping distinct: `origin` = `official` / `instructor_defined`, `document_category` = `pdm` [Programme d'études] / `guide_pedagogique` / `guide_evaluation` for official chunks and `NULL` for `instructor_defined` amendments, `visibility`, pinned `curriculum_version_id`, compatibility, approval status, and source/amendment references — preserved through ingestion, chunking, indexing, retrieval, generation, and citations)
 - **`curriculum_versions`** — `id`, `subject_id`, `version_number`, `status`, `source_set_hash`, `approved_by`, `approved_at`
 - **`modules`** — `id`, `curriculum_version_id`, `code`, `title`, `planned_hours`, `sort_order`
 - **`sequences`** — `id`, `module_id`, `code`, `title`, `planned_hours`, `sort_order`
@@ -133,7 +133,7 @@ Implemented slice by slice: tables land with the workflow that needs them — no
 - **`instructor_amendments`** — `id`, `curriculum_version_id`, author, date, reason, affected sessions, `lifecycle_status` (`draft` / `in_review` / `approved` / `rejected`), pinned creation version, compatibility confirmations; separately versioned, never merged into official content
 - **`curriculum_source_links`** — field-level provenance (extracted value → document version + page/section)
 
-**Two-layer rule (spec4 §3.5):** the Official Curriculum Layer and Instructor Enrichment Layer are structurally separate. Enrichment lives only in `instructor_amendments` / `instructor_defined` chunks; approval never modifies or advances an official version, and enrichment is pinned to its creation version until compatibility with a later version is explicitly confirmed.
+**Two-layer & retrieval-visibility rules (spec4 §3.1, §3.5, §8.7, §10.5):** the Official Curriculum Layer (Programme d'études [internal code `pdm`] for official requirements/competencies/objectives, Guide Pédagogique [`guide_pedagogique`] for pedagogical methods/structure/activities, Guide d'Évaluation [`guide_evaluation`] for assessment methods/criteria/evaluation design) and Instructor Enrichment Layer (`instructor_amendments` / `instructor_defined`, `document_category = NULL`) are structurally separate; enrichment never modifies official content and is never presented as an official requirement. Indexing is distinct from authorization, and approval/compatibility/revocation are enforced via live relational joins at retrieval time (never stale JSON metadata): Formateur-scoped retrieval uses `FormateurRetrievalRepository` across authorized official documents, approved compatible Formateur-accessible enrichment, and authorized instructor-only materials (physically separate tables/repositories for future answer keys/TP corrections per §8.7), whereas Apprenant retrieval uses a separate `LearnerRetrievalRepository` over the privilege-restricted `learner_eligible_source_chunks` view (PostgreSQL role/grant-enforced `visibility = 'apprenant'`), excluding instructor-only documents and enrichment, answer keys and corrections, unapproved/incompatible enrichment, and any out-of-scope content.
 
 ### 3. Planning (ticket 08)
 
@@ -250,13 +250,13 @@ The LangGraph graph state is never an authorization source — the application a
 ### 1. Curriculum Ingestion & Indexing (tickets 04, 05, 07)
 
 ```
-Formateur uploads PDM / Guide Pédagogique / Guide d'Évaluation
+Formateur uploads Programme d'études / Guide Pédagogique / Guide d'Évaluation
                  ↓
 Validate type/size → hash (SHA-256) → store outside web root → new source version
                  ↓
 Parsers extract text & tables with page/sheet/section references
                  ↓
-Chunking (structural + semantic) → embeddings → pgvector (visibility metadata)
+Chunking (structural + semantic) → embeddings → pgvector (document_category, origin, visibility & version metadata)
                  ↓
 Extraction proposes modules, sequences, séances, competencies, objectives, criteria
                  ↓

@@ -23,7 +23,7 @@ Implementation order for the Intelligent Pedagogical Assistant (IPA), built arou
         │                                 │                               │
         └──→ 04 Curriculum import & approval                              │
                 ├──→ 05 Amendments ────────────────────────────────┐      │
-                ├──→ 07 Grounded retrieval ←── 06                   │      │
+                ├──→ 07 Grounded retrieval ←── 05, 06              │      │
                 │              └──→ 08 Plan approval ──┬── 09 Lesson & demo ──┐
                 │                                     ├── 10 TP & safety ────┼──→ 12 Publish & unlock
                 │                                     └── 11 Formative ──────┘
@@ -98,10 +98,10 @@ Implementation order for the Intelligent Pedagogical Assistant (IPA), built arou
 
 ### 07 · Grounded retrieval & index
 
-- **Goal:** approved sources become retrievable, with authorization filtered before retrieval.
-- **Slices:** structural + semantic chunking with visibility metadata · embeddings → pgvector · scope/visibility filtering before context construction · citations validate against the retrieved set.
-- **Verification:** retrieval touches only approved curriculum versions in scope; no fabricated citations; instructor-only content absent from results.
-- **Detail:** `issues/07-grounded-retrieval-index.md`
+- **Goal:** approved sources become retrievable, with indexing kept distinct from authorization and permissions filtered before retrieval and generation.
+- **Slices:** structural + semantic chunking preserving distinct `document_category` (Programme d'études [internal code `pdm`] / `guide_pedagogique` / `guide_evaluation`; `NULL` for `instructor_defined` enrichment), `origin` (`official` / `instructor_defined`), canonical `visibility` (`formateur` / `apprenant`), and approval/version/compatibility metadata · embeddings → pgvector · pre-retrieval authorization and visibility filtering with separate Formateur/Learner repositories and PostgreSQL privilege enforcement (Formateur-scoped access to authorized official documents, approved compatible enrichment, and authorized instructor-only materials; Apprenant exclusion of instructor-only documents/enrichment, answer keys/corrections, unapproved/incompatible enrichment, and out-of-scope content) · citations validate against the retrieved set.
+- **Verification:** retrieval touches only approved curriculum versions in scope; Formateur retrieval is not restricted to learner-visible content; official claims ground exclusively in official-origin chunks; Apprenant-scoped retrieval excludes all instructor-only, unapproved, incompatible, and out-of-scope content; no fabricated citations.
+- **Detail:** `issues/07-grounded-retrieval-index.md` *(blocked by 04, 05, 06)*
 
 **🚦 Gate 2:** spec4's Phase 2 exit — one real module imported, reviewed and approved with traceability — **plus** a mock-provider test proving a run retrieves only in-scope, approved chunks; both Phase 2 lines (04–05 and 06–07) complete before Phase 3 opens. No live model is required.
 
@@ -112,7 +112,7 @@ Implementation order for the Intelligent Pedagogical Assistant (IPA), built arou
 ### 08 · Pedagogical plan & approval
 
 - **Goal:** the first end-to-end AI workflow — a draft plan grounded in approved curriculum context.
-- **Slices:** Formateur selects an approved séance template → workflow loads only authorized context · LangGraph run → schema-validated plan output · deterministic checks (duration totals, required fields, competency mapping, resource constraints) · AI-assisted/unapproved marking + run provenance · regenerate without losing unrelated approved content.
+- **Slices:** Formateur selects an approved séance template → workflow loads only authorized Formateur-scoped context preserving `document_category` and `origin` (Programme d'études [internal code `pdm`] for official requirements/competencies/objectives, Guide Pédagogique [`guide_pedagogique`] for pedagogical methods/structure/activities, Guide d'Évaluation [`guide_evaluation`] for assessment methods/criteria where relevant, plus distinct approved compatible enrichment) · LangGraph run → schema-validated plan output · deterministic checks (duration totals, required fields, competency mapping, resource constraints) · AI-assisted/unapproved marking + run provenance (Formateur remains final reviewer and approver) · regenerate without losing unrelated approved content.
 - **Verification:** no plan generates from an unapproved curriculum version; malformed output triggers exactly 1 bounded repair, then a recoverable error preserving the existing draft.
 - **Note:** works from curriculum context alone — cohort/delivery context enriches it once ticket 13 exists (plan generation does not wait for cohort records).
 - **Detail:** `issues/08-pedagogical-plan-approval.md`
