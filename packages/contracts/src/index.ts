@@ -6,3 +6,4 @@ export * from "./curriculum.js";
 export * from "./amendments.js";
 export * from "./parsed-document.js";
 export * from "./ai-runs.js";
+export * from "./retrieval.js";

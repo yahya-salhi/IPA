@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
+  customType,
   doublePrecision,
   index,
   integer,
@@ -20,6 +22,10 @@ import type {
   AmendmentLifecycleStatus,
   AmendmentOrigin,
   AmendmentVisibility,
+  ChunkElementKind,
+  ChunkOrigin,
+  ChunkSourceKind,
+  ContentVisibility,
   ExtractedConflictValue,
   IssueResolution,
   IssueSeverity,
@@ -30,7 +36,26 @@ import type {
   RejectedAiCitation,
   SourceCategory,
   SourceExtractionStatus,
+  SourceIndexStatus,
 } from "@ipa/contracts";
+
+/** Unconstrained pgvector column type; dimensionality is enforced per-row via vector_dims(embedding) = embedding_dimensions. */
+export const pgVector = customType<{ data: number[]; driverData: string }>({
+  dataType() {
+    return "vector";
+  },
+  toDriver(value: number[]): string {
+    return `[${value.join(",")}]`;
+  },
+  fromDriver(value: string): number[] {
+    const trimmed = value.trim();
+    if (trimmed.length <= 2) return [];
+    return trimmed
+      .slice(1, -1)
+      .split(",")
+      .map((entry) => Number(entry));
+  },
+});
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -586,18 +611,21 @@ export const aiRunSources = pgTable(
       .notNull()
       .references(() => aiRuns.id, { onDelete: "cascade" }),
     retryEpoch: integer("retry_epoch").notNull(),
-    documentVersionId: uuid("document_version_id")
-      .notNull()
-      .references(() => sourceDocumentVersions.id),
+    documentVersionId: uuid("document_version_id").references(() => sourceDocumentVersions.id),
     chunkId: uuid("chunk_id"),
     chunkKey: text("chunk_key").notNull().default(""),
+    origin: text("origin").$type<ChunkOrigin>(),
+    documentCategory: text("document_category").$type<SourceCategory>(),
+    amendmentId: uuid("amendment_id").references(() => instructorAmendments.id),
+    location: text("location"),
+    chunkContentSha256: text("chunk_content_sha256"),
     pageNumber: integer("page_number"),
     section: text("section"),
     locationKey: text("location_key").notNull().default(""),
     claim: text("claim").notNull(),
     claimHash: text("claim_hash").notNull(),
     verificationScope: text("verification_scope")
-      .$type<"identity_and_scope_only">()
+      .$type<"identity_and_scope_only" | "retrieved_chunk_membership">()
       .notNull()
       .default("identity_and_scope_only"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -674,3 +702,87 @@ export const jobOutbox = pgTable("job_outbox", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const sourceIndexManifests = pgTable("source_index_manifests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  subjectId: uuid("subject_id")
+    .notNull()
+    .unique()
+    .references(() => subjects.id, { onDelete: "cascade" }),
+  activeGeneration: integer("active_generation").notNull().default(0),
+  nextGeneration: integer("next_generation").notNull().default(1),
+  leasedGeneration: integer("leased_generation"),
+  activeFencingToken: bigint("active_fencing_token", { mode: "bigint" })
+    .notNull()
+    .default(sql`0`),
+  indexingLeaseToken: uuid("indexing_lease_token"),
+  indexingLeaseOwner: text("indexing_lease_owner"),
+  indexingLeaseExpiresAt: timestamp("indexing_lease_expires_at", { withTimezone: true }),
+  indexingJobId: uuid("indexing_job_id").references(() => backgroundJobs.id, {
+    onDelete: "set null",
+  }),
+  activatedLeaseToken: uuid("activated_lease_token"),
+  activatedLeaseExpiresAt: timestamp("activated_lease_expires_at", { withTimezone: true }),
+  embeddingProvider: text("embedding_provider"),
+  embeddingModel: text("embedding_model"),
+  embeddingModelDigest: text("embedding_model_digest"),
+  embeddingDimensions: integer("embedding_dimensions"),
+  isMock: boolean("is_mock").notNull().default(false),
+  chunkCount: integer("chunk_count").notNull().default(0),
+  status: text("status").$type<SourceIndexStatus>().notNull().default("pending"),
+  lastError: text("last_error"),
+  indexedAt: timestamp("indexed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const sourceChunks = pgTable(
+  "source_chunks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    manifestId: uuid("manifest_id")
+      .notNull()
+      .references(() => sourceIndexManifests.id, { onDelete: "cascade" }),
+    indexGeneration: integer("index_generation").notNull(),
+    stagingFencingToken: bigint("staging_fencing_token", { mode: "bigint" }).notNull(),
+    isActive: boolean("is_active").notNull().default(false),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    origin: text("origin").$type<ChunkOrigin>().notNull(),
+    sourceKind: text("source_kind").$type<ChunkSourceKind>().notNull(),
+    documentVersionId: uuid("document_version_id").references(() => sourceDocumentVersions.id),
+    documentCategory: text("document_category").$type<SourceCategory>(),
+    amendmentId: uuid("amendment_id").references(() => instructorAmendments.id),
+    amendmentKind: text("amendment_kind").$type<AmendmentKind>(),
+    pinnedCurriculumVersionId: uuid("pinned_curriculum_version_id").references(
+      () => curriculumVersions.id,
+    ),
+    visibility: text("visibility").$type<ContentVisibility>().notNull(),
+    chunkIndex: integer("chunk_index").notNull(),
+    elementKind: text("element_kind").$type<ChunkElementKind>().notNull(),
+    pageNumber: integer("page_number"),
+    section: text("section"),
+    location: text("location").notNull(),
+    content: text("content").notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    embedding: pgVector("embedding").notNull(),
+    embeddingProvider: text("embedding_provider").notNull(),
+    embeddingModel: text("embedding_model").notNull(),
+    embeddingModelDigest: text("embedding_model_digest"),
+    embeddingDimensions: integer("embedding_dimensions").notNull(),
+    isMock: boolean("is_mock").notNull().default(false),
+    metadataJson: jsonb("metadata_json")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("source_chunks_manifest_gen_fence_idx").on(
+      table.manifestId,
+      table.indexGeneration,
+      table.stagingFencingToken,
+    ),
+  ],
+);

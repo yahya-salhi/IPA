@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const AI_RUN_WORKFLOWS = ["source_grounding_check"] as const;
+export const AI_RUN_WORKFLOWS = ["source_grounding_check", "source_index_rebuild"] as const;
 export const aiRunWorkflowSchema = z.enum(AI_RUN_WORKFLOWS);
 export type AiRunWorkflow = z.infer<typeof aiRunWorkflowSchema>;
 
@@ -44,6 +44,10 @@ export const CITATION_REJECTION_REASONS = [
   "PAGE_OUT_OF_BOUNDS",
   "PDF_PAGE_SEMANTICS_ON_NON_PDF",
   "INVALID_LOCATION_REFERENCE",
+  "CHUNK_NOT_IN_RETRIEVED_SET",
+  "CHUNK_PROVENANCE_MISMATCH",
+  "OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN",
+  "INSUFFICIENT_EVIDENCE_SOURCE_NOT_FOUND",
 ] as const;
 export const citationRejectionReasonSchema = z.enum(CITATION_REJECTION_REASONS);
 export type CitationRejectionReason = z.infer<typeof citationRejectionReasonSchema>;
@@ -58,15 +62,20 @@ export type AiRunWarning = z.infer<typeof aiRunWarningSchema>;
 export const verifiedAiRunSourceSchema = z.object({
   id: z.uuid(),
   retryEpoch: z.number().int().positive(),
-  documentVersionId: z.uuid(),
+  documentVersionId: z.uuid().nullable(),
   documentId: z.uuid().optional(),
   originalFilename: z.string().nullable().optional(),
   versionNumber: z.number().int().positive().optional(),
   chunkId: z.uuid().nullable(),
+  origin: z.enum(["official", "instructor_defined"]).nullable().optional(),
+  documentCategory: z.enum(["pdm", "guide_pedagogique", "guide_evaluation"]).nullable().optional(),
+  amendmentId: z.uuid().nullable().optional(),
+  location: z.string().nullable().optional(),
+  chunkContentSha256: z.string().length(64).nullable().optional(),
   pageNumber: z.number().int().positive().nullable(),
   section: z.string().nullable(),
   claim: z.string().min(1),
-  verificationScope: z.literal("identity_and_scope_only"),
+  verificationScope: z.enum(["identity_and_scope_only", "retrieved_chunk_membership"]),
   createdAt: z.iso.datetime(),
 });
 export type VerifiedAiRunSource = z.infer<typeof verifiedAiRunSourceSchema>;
@@ -129,7 +138,7 @@ export type DiagnosticMockScenario = z.infer<typeof diagnosticMockScenarioSchema
 
 export const createAiRunRequestSchema = z
   .object({
-    workflow: aiRunWorkflowSchema,
+    workflow: z.literal("source_grounding_check"),
     subjectId: z.uuid("L'identifiant de matière est invalide."),
     curriculumVersionId: z.uuid("L'identifiant de version de curriculum est invalide.").optional(),
     sourceDocumentVersionIds: z
