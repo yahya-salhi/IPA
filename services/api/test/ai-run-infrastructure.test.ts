@@ -107,6 +107,17 @@ function makeFakeEngineClient(options?: {
       };
     },
 
+    async embedTexts(texts: readonly string[]) {
+      return {
+        provider: "mock",
+        model: "mock-feature-hash-128-v1",
+        model_digest: null,
+        dimensions: 4,
+        is_mock: true,
+        vectors: texts.map(() => [0.5, 0.5, 0.5, 0.5]),
+      };
+    },
+
     executeWorkflow(
       input: EngineExecuteWorkflowInput,
       execOptions?: { signal?: AbortSignal; timeoutMs?: number },
