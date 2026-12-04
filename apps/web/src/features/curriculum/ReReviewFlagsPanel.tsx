@@ -11,6 +11,7 @@ const TRIGGER_LABELS: Record<ReReviewResolutionTrigger, string> = {
   structural_acknowledged: "Révision structurelle confirmée par le Formateur",
   compatibility_confirmed: "Compatibilité de l'amendement confirmée",
   superseded_by_amendment: "Remplacé par une nouvelle version approuvée de l'amendement",
+  template_re_review_acknowledged: "Révision du modèle de séance confirmée par le Formateur",
 };
 
 interface ReReviewFlagsPanelProps {

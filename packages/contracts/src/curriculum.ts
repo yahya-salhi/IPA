@@ -328,8 +328,14 @@ export const curriculumCompareResponseSchema = z.object({
 });
 export type CurriculumCompareResponse = z.infer<typeof curriculumCompareResponseSchema>;
 
-/** Real Ticket 05 re-review targets only; Tickets 08–12 add their own targets when built. */
-export const RE_REVIEW_TARGET_TYPES = ["module", "sequence", "seance", "amendment"] as const;
+/** Real Ticket 05 & Ticket 08 re-review targets; Tickets 09–12 add their own targets when built. */
+export const RE_REVIEW_TARGET_TYPES = [
+  "module",
+  "sequence",
+  "seance",
+  "amendment",
+  "session_template",
+] as const;
 export const reReviewTargetTypeSchema = z.enum(RE_REVIEW_TARGET_TYPES);
 export type ReReviewTargetType = z.infer<typeof reReviewTargetTypeSchema>;
 
@@ -341,6 +347,7 @@ export const RE_REVIEW_RESOLUTION_TRIGGERS = [
   "structural_acknowledged",
   "compatibility_confirmed",
   "superseded_by_amendment",
+  "template_re_review_acknowledged",
 ] as const;
 export const reReviewResolutionTriggerSchema = z.enum(RE_REVIEW_RESOLUTION_TRIGGERS);
 export type ReReviewResolutionTrigger = z.infer<typeof reReviewResolutionTriggerSchema>;
@@ -355,6 +362,7 @@ export const curriculumReReviewFlagSchema = z.object({
   scopePolicy: z.literal("future_sessions_only"),
   targetType: reReviewTargetTypeSchema,
   targetId: z.uuid().nullable(),
+  sessionTemplateId: z.uuid().nullable().optional(),
   targetKey: z.string().min(1),
   changeSummary: z.string().min(1),
   diffDetails: z.record(z.string(), z.unknown()),

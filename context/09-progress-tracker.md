@@ -6,13 +6,13 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Position
 
-- **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten + **08 audit closed**; `AGENTS.md` rewritten; this tracker rebuilt · ticket **03 — Local foundation** (closed 2026-11-12, **Gate 1 PASSED**) · ticket **04 — Import & approve curriculum** (signed off 2026-11-24 — all 11 acceptance criteria verified on `58bcaa5`) · ticket **05 — Amendments & version progression** (closed 2026-11-25, merged to `main` at `f285bcc`) · ticket **06 — AI run infrastructure** (closed 2026-11-25, merged to `main` at `335813f`) · ticket **07 — Grounded retrieval & index** (implemented & verified on `feature/ticket-07-grounded-retrieval-index`, 2026-11-26 — **Gate 2 PASSED** with mock-provider retrieval proof; branch open pending user merge review)
-- **🔄 In progress:** ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (duration, first 3 séances and Guide d'Évaluation criteria wait for official documents; completion path: `docs/pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 docs in `docs/pilot/hardware-gate/`); execution waits for **server access**
-- **⬜ Next:** ticket **08 — Pedagogical plan & approval** (unblocked after Ticket 07 merge to `main`) ∥ ticket **13 — Cohorts, deliveries & attendance** ∥ ticket **02 execution** (server access)
+- **✅ Done:** documentation sprint — spec4 adopted; 19 tickets written; context files 01–07 rewritten + **08 audit closed**; `AGENTS.md` rewritten; this tracker rebuilt · ticket **03 — Local foundation** (closed 2026-11-12, **Gate 1 PASSED**) · ticket **04 — Import & approve curriculum** (signed off 2026-11-24 — all 11 acceptance criteria verified on `58bcaa5`) · ticket **05 — Amendments & version progression** (closed 2026-11-25, merged to `main` at `f285bcc`) · ticket **06 — AI run infrastructure** (closed 2026-11-25, merged to `main` at `335813f`) · ticket **07 — Grounded retrieval & index** (closed 2026-11-26, merged to `main` at `b81e011`, **Gate 2 PASSED**) · Multi-Provider AI Architecture & OpenRouter Gateway (merged to `main` at `8575671`)
+- **🔄 In progress:** ticket **08 — Pedagogical plan & approval** (branch `feature/ticket-08-pedagogical-plan-approval`; ADR-01..ADR-10 + C1–C3 + C2 Conflicts 1–3 accepted & committed at `3c2ab1c`; Slice 0 + Slice 1 active) · ticket **01 — Pilot scope & privacy sign-off** — 4/6 criteria met (duration, first 3 séances and Guide d'Évaluation criteria wait for official documents; completion path: `docs/pilot/pilot-scope-signoff.md` §5) · ticket **02 — Hardware gate** — prep complete (5/5 docs in `docs/pilot/hardware-gate/`); execution waits for **server access**
+- **⬜ Next:** ticket **09 — Lesson & demo artefacts** (after Ticket 08 closes) ∥ ticket **13 — Cohorts, deliveries & attendance** ∥ ticket **02 execution** (server access)
 - **⛔ Blocked:** — (nothing)
-- **📌 Phase 2 planning decisions (2026-11-18, updated 2026-11-26):** mock-first / config-only model name; strict ticket order 04 → 05 → 06 → 07; two-layer content model (spec4 §3.5) with independent enrichment lifecycle, compatibility pinning and provenance-preserving retrieval; Ticket 06 D-16–D-18 outbox/fenced-lease/NDJSON-checkpoint/two-layer-kill-switch architecture; Ticket 07 Decisions A–F (physical isolation, dedicated `ipa_learner_view_owner` + `ipa_learner_reader`, `pgvector/pgvector:0.8.0-pg17`, atomic generational fencing triggers, exact 5-tuple `EmbeddingIdentity`) — **all Phase 2 tickets (04–07) implemented; Gate 2 passed**.
+- **📌 Phase 2–3 planning decisions (updated 2026-12-04):** all Phase 2 tickets (04–07) merged on `main` with Gate 2 passed; Ticket 08 ADRs 01–10 (including Readiness Audit C1 hierarchy/baseline read APIs, C2 PG17 3-role separation / 33-table deny-by-default matrix / 4-connection test harness / Restore Option A / role-scoped env contract + C2 Conflicts 1–3, and C3 4-layer offline CI) accepted & closed in `docs/adr/ticket-08-pedagogical-plan-adrs.md`.
 
-*Last updated: 2026-11-26*
+*Last updated: 2026-12-04*
 
 ---
 
@@ -102,7 +102,15 @@ Evidence: Tickets 04, 05, 06, and 07 verified end-to-end against real PostgreSQL
 
 **Goal:** plan → independently reviewable artefacts → publication boundary. *(Runs parallel with Phase 4's 13–14 line.)*
 
-- ⬜ **08 · Pedagogical plan & approval** *(works from curriculum context alone — does not wait for cohort records)*
+- 🔄 **08 · Pedagogical plan & approval** *(branch `feature/ticket-08-pedagogical-plan-approval`; works from curriculum context alone — does not wait for cohort records)*
+  - ✅ Architecture & ADRs — `docs/adr/ticket-08-pedagogical-plan-adrs.md` (`3c2ab1c`): ADR-01..ADR-10 + Readiness Audit C1, C2 (Decisions 1–6 + Conflicts 1–3), and C3 (Decisions 1–2) accepted & closed
+  - ✅ Slice 0 — Audit vocabulary sync (`context/01`, `03`, `09`) + `@ipa/contracts` Ticket 08 schemas (`pedagogical-plan.ts`, NDJSON `"1.1"`, C1 hierarchy/baseline, re-review flags) & unit tests (`75/75` unit, build & lint green)
+  - 🔄 Slice 1 — Migration `0013` (`session_templates`, `session_template_versions`, `ai_runs` / `curriculum_re_review_flags` / provenance immutability / C2 3-role deny-by-default isolation), Drizzle schema, `source-index-repository` fix, C2 env/migrate/reconcile/provision/restore & 4-connection PG17 harness, + **7 mandatory PG17 empirical gates**
+  - ⬜ Slice 2 — Pure TS domain engine (`pedagogical-plan-mapper`, 3-tier `pedagogical-plan-validation`, objective classification, `POST_EDIT_CITATION_DRIFT`, 13-field `pedagogical-plan-diff`, `secret-scanner`, Stage 3 `citation-verifier`) + Pino safe `err` serializer hardening
+  - ⬜ Slice 3 — Credential-free, provider-independent Python `POST /workflows/plan` (Pydantic v2 parity, LangGraph, NDJSON `"1.1"`, 429 `Retry-After`, deterministic `MockProvider` scenarios)
+  - ⬜ Slice 4 — Auth-before-JSON middleware refactor (`app.ts`), C1 `GET /api/curriculum/versions/:versionId/hierarchy`, Ticket 05 `sessionTemplateReReviewMarker`, 16 `/api/session-templates` routes, worker `pedagogical_plan_generation` pipeline (durable 1-repair, Stage 5 two-TX fencing), E2E + security + Pino redaction suites
+  - ⬜ Slice 5 — Formateur Séance Planner (`/formateur/sessions`) & Pedagogical Plan Studio (`/formateur/sessions/:sessionId`) + RTL tests + `/imprint` UI registry update
+  - ⬜ Slice 6 — C3 4-layer offline CI (`.github/workflows/ci.yml` + `infra/scripts/run-ci.ps1`), Docker Compose + Restore Option A verification, `/code-review`, and Ticket 08 AC close-out
 - ⬜ **09 · Lesson & demo artefacts**
 - ⬜ **10 · TP artefacts with feasibility & safety review**
 - ⬜ **11 · Formative activities with protected answer keys**

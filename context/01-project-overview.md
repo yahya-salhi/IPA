@@ -410,7 +410,14 @@ To ensure operational security and pedagogical privacy on the local pilot, the p
 | `enrichment_approved` / `enrichment_rejected` | Review decision on an instructor enrichment item (on its amendment record) |
 | `enrichment_compatibility_confirmed` | An enrichment item is explicitly confirmed compatible with a later official version |
 | `enrichment_compatibility_revoked` | A compatibility confirmation is explicitly revoked (one-way, with mandatory reason) |
-| `re_review_flag_resolved` | A persisted curriculum re-review flag is resolved (structural acknowledgement or amendment action) |
+| `re_review_flag_resolved` | A persisted curriculum re-review flag is resolved (structural acknowledgement, amendment action, or template re-review acknowledgement) |
+| `session_template_created` / `session_template_updated` | A Formateur creates or edits metadata of a curriculum-version-pinned session template |
+| `plan_version_created` | A pedagogical plan version is created (`manual_blank`, `manual_clone`, or `ai_generated`) |
+| `plan_draft_edited` | A Formateur edits a draft pedagogical plan in place (with reconstructable top-level canonical field diffs) |
+| `plan_submitted_for_review` | A Formateur freezes a valid draft pedagogical plan into `in_review` |
+| `plan_revalidated` | A Formateur explicitly re-runs deterministic Layer B validation on a `draft` or `in_review` plan |
+| `plan_approved` / `plan_approval_rejected` | A Formateur approves a pedagogical plan (recording acknowledged Tier 3 findings) or an approval attempt is refused by validation/staleness/curriculum gates |
+| `plan_rejected` / `plan_archived` | A Formateur retires a `draft` or `in_review` pedagogical plan as `rejected` (with mandatory reason) or `archived` |
 | `artifact_approved` / `artifact_rejected` | Review decisions on generated artefacts |
 | `release_published` | An immutable release is created (with version links) |
 | `unlock_granted` / `unlock_revoked` | Explicit unlocks per séance/cohort/learner |

@@ -48,6 +48,9 @@ export const CITATION_REASON_LABELS: Record<CitationRejectionReason, string> = {
   OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN:
     "Une exigence officielle exige une source d'origine officielle",
   INSUFFICIENT_EVIDENCE_SOURCE_NOT_FOUND: "Preuve insuffisante (source introuvable)",
+  BASELINE_REF_NOT_FOUND: "Référence de base officielle introuvable",
+  DOCUMENT_CATEGORY_ROLE_MISMATCH:
+    "Catégorie documentaire incompatible avec le type d'affirmation",
 };
 
 export function AiRunStatusBadge({ status }: { status: AiRunStatus }) {

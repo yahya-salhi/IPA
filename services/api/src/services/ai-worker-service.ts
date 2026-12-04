@@ -1036,6 +1036,10 @@ export async function processAiRunJob(
 
   const latestCheckpoint = latestCheckpoints[0] ?? null;
 
+  if (claimed.run.workflow !== "source_grounding_check") {
+    throw new Error(`Unsupported workflow in source_grounding_check path: ${claimed.run.workflow}`);
+  }
+
   const executeInput: EngineExecuteWorkflowInput = {
     run_id: claimed.run.id,
     retry_epoch: input.retryEpoch,
