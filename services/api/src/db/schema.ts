@@ -14,6 +14,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  AcknowledgedWarningsEnvelope,
   AffectedSessionRef,
   AiRunStatus,
   AiRunWarning,
@@ -29,11 +30,16 @@ import type {
   ExtractedConflictValue,
   IssueResolution,
   IssueSeverity,
+  PedagogicalPlanContent,
+  PedagogicalPlanValidationReport,
+  PlanCreationMode,
   ProvenanceReference,
   ReReviewFlagStatus,
   ReReviewResolutionTrigger,
   ReReviewTargetType,
   RejectedAiCitation,
+  SessionDeliveryType,
+  SessionTemplateVersionStatus,
   SourceCategory,
   SourceExtractionStatus,
   SourceIndexStatus,
@@ -471,6 +477,7 @@ export const curriculumReReviewFlags = pgTable(
       .default("future_sessions_only"),
     targetType: text("target_type").$type<ReReviewTargetType>().notNull(),
     targetId: uuid("target_id").references(() => instructorAmendments.id),
+    sessionTemplateId: uuid("session_template_id"),
     targetKey: text("target_key").notNull(),
     changeSummary: text("change_summary").notNull(),
     diffDetails: jsonb("diff_details")
@@ -512,6 +519,7 @@ export const aiRuns = pgTable(
       .notNull()
       .references(() => subjects.id, { onDelete: "cascade" }),
     curriculumVersionId: uuid("curriculum_version_id").references(() => curriculumVersions.id),
+    sessionTemplateId: uuid("session_template_id"),
     requestedBy: uuid("requested_by")
       .notNull()
       .references(() => users.id),
@@ -783,6 +791,87 @@ export const sourceChunks = pgTable(
       table.manifestId,
       table.indexGeneration,
       table.stagingFencingToken,
+    ),
+  ],
+);
+
+export const sessionTemplates = pgTable(
+  "session_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "restrict" }),
+    curriculumVersionId: uuid("curriculum_version_id")
+      .notNull()
+      .references(() => curriculumVersions.id, { onDelete: "restrict" }),
+    sequenceId: uuid("sequence_id")
+      .notNull()
+      .references(() => sequences.id, { onDelete: "restrict" }),
+    sourceSeanceId: uuid("source_seance_id").references(() => seances.id, {
+      onDelete: "restrict",
+    }),
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    plannedMinutes: integer("planned_minutes").notNull(),
+    deliveryType: text("delivery_type").$type<SessionDeliveryType>().notNull(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("session_templates_subject_cv_idx").on(table.subjectId, table.curriculumVersionId),
+    index("session_templates_sequence_idx").on(table.sequenceId),
+  ],
+);
+
+export const sessionTemplateVersions = pgTable(
+  "session_template_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionTemplateId: uuid("session_template_id")
+      .notNull()
+      .references(() => sessionTemplates.id, { onDelete: "restrict" }),
+    versionNumber: integer("version_number").notNull(),
+    status: text("status").$type<SessionTemplateVersionStatus>().notNull().default("draft"),
+    creationMode: text("creation_mode").$type<PlanCreationMode>().notNull(),
+    parentVersionId: uuid("parent_version_id"),
+    supersededById: uuid("superseded_by_id"),
+    aiRunId: uuid("ai_run_id").references(() => aiRuns.id, { onDelete: "restrict" }),
+    aiRunRetryEpoch: integer("ai_run_retry_epoch"),
+    revisionId: uuid("revision_id").notNull().defaultRandom(),
+    validatedRevisionId: uuid("validated_revision_id"),
+    contentJson: jsonb("content_json").$type<PedagogicalPlanContent>().notNull(),
+    validationReportJson: jsonb("validation_report_json")
+      .$type<PedagogicalPlanValidationReport>()
+      .notNull(),
+    hasFormateurEdits: boolean("has_formateur_edits").notNull().default(false),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    approvedBy: uuid("approved_by").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvalNote: text("approval_note"),
+    acknowledgedWarningsJson: jsonb("acknowledged_warnings_json").$type<
+      AcknowledgedWarningsEnvelope | null
+    >(),
+    rejectedBy: uuid("rejected_by").references(() => users.id),
+    rejectedAt: timestamp("rejected_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
+    archivedBy: uuid("archived_by").references(() => users.id),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    archiveNote: text("archive_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("session_template_versions_template_status_idx").on(
+      table.sessionTemplateId,
+      table.status,
+      table.versionNumber,
     ),
   ],
 );

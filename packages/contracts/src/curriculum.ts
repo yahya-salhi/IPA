@@ -352,28 +352,71 @@ export const RE_REVIEW_RESOLUTION_TRIGGERS = [
 export const reReviewResolutionTriggerSchema = z.enum(RE_REVIEW_RESOLUTION_TRIGGERS);
 export type ReReviewResolutionTrigger = z.infer<typeof reReviewResolutionTriggerSchema>;
 
-export const curriculumReReviewFlagSchema = z.object({
-  id: z.uuid(),
-  subjectId: z.uuid(),
-  fromVersionId: z.uuid(),
-  fromVersionNumber: z.number().int().positive(),
-  toVersionId: z.uuid(),
-  toVersionNumber: z.number().int().positive(),
-  scopePolicy: z.literal("future_sessions_only"),
-  targetType: reReviewTargetTypeSchema,
-  targetId: z.uuid().nullable(),
-  sessionTemplateId: z.uuid().nullable().optional(),
-  targetKey: z.string().min(1),
-  changeSummary: z.string().min(1),
-  diffDetails: z.record(z.string(), z.unknown()),
-  status: reReviewFlagStatusSchema,
-  resolutionTrigger: reReviewResolutionTriggerSchema.nullable(),
-  resolutionRefId: z.uuid().nullable(),
-  resolvedBy: z.uuid().nullable(),
-  resolvedAt: z.iso.datetime().nullable(),
-  resolutionNote: z.string().nullable(),
-  createdAt: z.iso.datetime(),
-});
+export const curriculumReReviewFlagSchema = z
+  .object({
+    id: z.uuid(),
+    subjectId: z.uuid(),
+    fromVersionId: z.uuid(),
+    fromVersionNumber: z.number().int().positive(),
+    toVersionId: z.uuid(),
+    toVersionNumber: z.number().int().positive(),
+    scopePolicy: z.literal("future_sessions_only"),
+    targetType: reReviewTargetTypeSchema,
+    targetId: z.uuid().nullable(),
+    sessionTemplateId: z.uuid().nullable().optional(),
+    targetKey: z.string().min(1),
+    changeSummary: z.string().min(1),
+    diffDetails: z.record(z.string(), z.unknown()),
+    status: reReviewFlagStatusSchema,
+    resolutionTrigger: reReviewResolutionTriggerSchema.nullable(),
+    resolutionRefId: z.uuid().nullable(),
+    resolvedBy: z.uuid().nullable(),
+    resolvedAt: z.iso.datetime().nullable(),
+    resolutionNote: z.string().nullable(),
+    createdAt: z.iso.datetime(),
+  })
+  .superRefine((value, ctx) => {
+    const templateId = value.sessionTemplateId ?? null;
+    if (value.targetType === "session_template") {
+      if (value.targetId !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["targetId"],
+          message: "targetId doit être null pour targetType = 'session_template'.",
+        });
+      }
+      if (templateId === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sessionTemplateId"],
+          message: "sessionTemplateId est obligatoire pour targetType = 'session_template'.",
+        });
+      }
+    } else if (value.targetType === "amendment") {
+      if (value.targetId === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["targetId"],
+          message: "targetId est obligatoire pour targetType = 'amendment'.",
+        });
+      }
+      if (templateId !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sessionTemplateId"],
+          message: "sessionTemplateId doit être null pour targetType = 'amendment'.",
+        });
+      }
+    } else {
+      if (value.targetId !== null || templateId !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["targetId"],
+          message: "targetId et sessionTemplateId doivent être null pour une cible structurelle.",
+        });
+      }
+    }
+  });
 export type CurriculumReReviewFlagDto = z.infer<typeof curriculumReReviewFlagSchema>;
 
 export const reReviewFlagListResponseSchema = z.object({
