@@ -25,7 +25,7 @@ import {
   type AuthorizedSourceMetadata,
   type KnownSourceVersionOwner,
 } from "../domain/citation-verifier.js";
-import type { ApiEnv } from "../env.js";
+import type { WorkerConfigEnv } from "../env.js";
 import {
   AiEngineRequestError,
   type AiEngineClient,
@@ -40,7 +40,7 @@ import { logAuditEvent } from "./audit-service.js";
 import { executeSourceIndexRebuild } from "./source-indexing-service.js";
 
 export interface AiWorkerDeps {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   logger: Logger;
   parser?: SourceParser;

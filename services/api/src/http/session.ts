@@ -1,6 +1,6 @@
 import { SignJWT, jwtVerify } from "jose";
 import type { RequestHandler } from "express";
-import type { ApiEnv } from "../env.js";
+import type { AppConfigEnv } from "../env.js";
 import { forbiddenError, unauthenticatedError } from "./errors.js";
 
 export interface SessionClaims {
@@ -13,7 +13,7 @@ export interface SessionClaims {
 export const SESSION_COOKIE = "ipa_session";
 const SESSION_TTL_HOURS = 12;
 
-export function sessionCookieOptions(env: ApiEnv, isHttps = false) {
+export function sessionCookieOptions(env: AppConfigEnv, isHttps = false) {
   return {
     httpOnly: true,
     sameSite: "lax",
@@ -65,7 +65,7 @@ export async function verifySessionToken(
   }
 }
 
-export function requireAuth(env: ApiEnv): RequestHandler {
+export function requireAuth(env: AppConfigEnv): RequestHandler {
   return async (req, _res, next) => {
     const token = req.cookies?.[SESSION_COOKIE];
     const claims =

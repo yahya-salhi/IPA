@@ -93,15 +93,35 @@ services:
       retries: 6
       start_period: 10s
 
-  api:
+  migrate:
     image: ipa-api:latest
     build:
       context: .
       dockerfile: services/api/Dockerfile
+    command: ["node", "services/api/dist/scripts/run-migrate-service.js"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set MIGRATION_DATABASE_URL in .env}
+      MIGRATION_TARGET_DB: ${MIGRATION_TARGET_DB:-}
+      POSTGRES_API_PASSWORD: ${POSTGRES_API_PASSWORD:?set POSTGRES_API_PASSWORD in .env}
+      POSTGRES_WORKER_PASSWORD: ${POSTGRES_WORKER_PASSWORD:?set POSTGRES_WORKER_PASSWORD in .env}
+      SEED_FORMATEUR_NAME: ${SEED_FORMATEUR_NAME:?set SEED_FORMATEUR_NAME in .env}
+      SEED_FORMATEUR_USERNAME: ${SEED_FORMATEUR_USERNAME:?set SEED_FORMATEUR_USERNAME in .env}
+      SEED_FORMATEUR_PASSWORD: ${SEED_FORMATEUR_PASSWORD:?set SEED_FORMATEUR_PASSWORD in .env}
+
+  api:
+    image: ipa-api:latest
+    command: ["node", "services/api/dist/src/index.js"]
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       ai-engine:
@@ -109,13 +129,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3000"
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      API_DATABASE_URL: ${API_DATABASE_URL:?set API_DATABASE_URL in .env}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      SEED_FORMATEUR_NAME: ${SEED_FORMATEUR_NAME:?set SEED_FORMATEUR_NAME in .env}
-      SEED_FORMATEUR_USERNAME: ${SEED_FORMATEUR_USERNAME:?set SEED_FORMATEUR_USERNAME in .env}
-      SEED_FORMATEUR_PASSWORD: ${SEED_FORMATEUR_PASSWORD:?set SEED_FORMATEUR_PASSWORD in .env}
       STORAGE_ROOT: /repo/storage
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}
       MAX_PAGES: ${MAX_PAGES:?set MAX_PAGES in .env}
@@ -142,6 +159,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       ai-engine:
@@ -150,9 +169,8 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      WORKER_DATABASE_URL: ${WORKER_DATABASE_URL:?set WORKER_DATABASE_URL in .env}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       STORAGE_ROOT: /repo/storage
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-52428800}

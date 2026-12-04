@@ -12,7 +12,7 @@ import {
   embeddingIdentitiesEqual,
 } from "../domain/embedding-identity.js";
 import { rankRetrievalCandidates, type RankingOptions } from "../domain/retrieval-ranking.js";
-import type { ApiEnv } from "../env.js";
+import type { WorkerConfigEnv } from "../env.js";
 import { AppError, forbiddenError } from "../http/errors.js";
 import type { AiEngineClient } from "../ports/ai-engine-client.js";
 import { queryFormateurRetrievalCandidates } from "../repositories/formateur-retrieval-repository.js";
@@ -25,7 +25,7 @@ import { extractManifestEmbeddingIdentity } from "./source-indexing-service.js";
 import { assertSubjectAccess } from "./subject-access.js";
 
 export interface FormateurRetrievalServiceDeps {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   aiEngineClient: AiEngineClient;
 }

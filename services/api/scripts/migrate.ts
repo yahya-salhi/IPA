@@ -4,7 +4,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import postgres from "postgres";
-import { loadEnv } from "../src/env.js";
+import { resolveMigrationDatabaseUrl } from "../src/db/client.js";
+import { loadMigrationEnv } from "../src/env.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,11 +56,15 @@ const invokedDirectly =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (invokedDirectly) {
-  const env = loadEnv();
-  const client = postgres(env.DATABASE_URL, { max: 1 });
-  const applied = await applyMigrations(client);
-  for (const file of applied) {
-    console.log(`applied ${file}`);
+  const env = loadMigrationEnv();
+  const url = resolveMigrationDatabaseUrl(env.MIGRATION_DATABASE_URL, env.MIGRATION_TARGET_DB);
+  const client = postgres(url, { max: 1 });
+  try {
+    const applied = await applyMigrations(client);
+    for (const file of applied) {
+      console.log(`applied ${file}`);
+    }
+  } finally {
+    await client.end();
   }
-  await client.end();
 }

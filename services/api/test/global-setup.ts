@@ -1,7 +1,18 @@
 import { execSync } from "node:child_process";
 import postgres from "postgres";
 import { applyMigrations } from "../scripts/migrate.js";
-import { TEST_DATABASE_URL, TEST_PG_PORT } from "./test-env.js";
+import { provisionRuntimeRoles } from "../scripts/provision-roles.js";
+import {
+  reconcileDatabasePrivileges,
+  verifyDatabaseSecurityPosture,
+} from "../scripts/reconcile-privileges.js";
+import {
+  TEST_API_PASSWORD,
+  TEST_DATABASE_URL,
+  TEST_LEARNER_PASSWORD,
+  TEST_PG_PORT,
+  TEST_WORKER_PASSWORD,
+} from "./test-env.js";
 
 const CONTAINER_NAME = "ipa-test-pg";
 
@@ -28,7 +39,43 @@ export default async function setup(): Promise<() => Promise<void>> {
   if (!ready) {
     throw new Error("test postgres did not become ready within 30s");
   }
+
+  // Real migration + Phase 1/2A/2B reconciliation + real runtime role provisioning (ADR-10 D9)
   await applyMigrations(client);
+  await reconcileDatabasePrivileges(client);
+  await provisionRuntimeRoles(client, {
+    apiPassword: TEST_API_PASSWORD,
+    workerPassword: TEST_WORKER_PASSWORD,
+  });
+
+  // Provision isolated test-DB-only non-superuser learner test role (ADR-10 D8 Part 2 & D9)
+  await client.begin(async (tx) => {
+    await tx`SELECT set_config('ipa.test_learner_pw', ${TEST_LEARNER_PASSWORD}, true)`;
+    await tx.unsafe(`
+      DO $$
+      DECLARE
+        v_pw text := pg_catalog.current_setting('ipa.test_learner_pw', true);
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_t8_learner_test') THEN
+          EXECUTE pg_catalog.format(
+            'CREATE ROLE ipa_t8_learner_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+            v_pw
+          );
+        ELSE
+          EXECUTE pg_catalog.format(
+            'ALTER ROLE ipa_t8_learner_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+            v_pw
+          );
+        END IF;
+        REVOKE ALL ON DATABASE ipa_test FROM ipa_t8_learner_test;
+        GRANT CONNECT ON DATABASE ipa_test TO ipa_t8_learner_test;
+        GRANT ipa_learner_reader TO ipa_t8_learner_test WITH INHERIT FALSE, SET TRUE, ADMIN FALSE;
+      END
+      $$;
+    `);
+  });
+
+  await verifyDatabaseSecurityPosture(client, { allowLearnerTestRole: true });
   await client.end();
 
   return async () => {

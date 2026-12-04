@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { AiDisableReason, AiStatusResponse } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
 import { aiRuntimeSettings, jobOutbox } from "../db/schema.js";
-import type { ApiEnv } from "../env.js";
+import type { WorkerConfigEnv } from "../env.js";
 import { AppError } from "../http/errors.js";
 import type { AiEngineClient } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
@@ -64,7 +64,7 @@ export function evaluateEffectiveAiAvailability(input: {
 }
 
 export async function getAiStatus(deps: {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   aiEngineClient: AiEngineClient;
   aiQueue: AiRunQueue;
@@ -117,7 +117,7 @@ export async function getAiStatus(deps: {
 }
 
 export async function assertAiAvailable(deps: {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   aiEngineClient: AiEngineClient;
 }): Promise<{ effectiveEnabled: true; isMockProvider: boolean }> {

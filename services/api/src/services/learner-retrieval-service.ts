@@ -5,7 +5,7 @@ import {
   embeddingIdentitiesEqual,
 } from "../domain/embedding-identity.js";
 import { rankRetrievalCandidates, type RankingOptions } from "../domain/retrieval-ranking.js";
-import type { ApiEnv } from "../env.js";
+import type { WorkerConfigEnv } from "../env.js";
 import { AppError } from "../http/errors.js";
 import type { AiEngineClient } from "../ports/ai-engine-client.js";
 import { queryLearnerRetrievalCandidates } from "../repositories/learner-retrieval-repository.js";
@@ -17,7 +17,7 @@ import { assertAiAvailable } from "./ai-status-service.js";
 import { extractManifestEmbeddingIdentity } from "./source-indexing-service.js";
 
 export interface LearnerRetrievalServiceDeps {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   aiEngineClient: AiEngineClient;
 }

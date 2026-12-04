@@ -24,7 +24,7 @@ import {
   sourceDocuments,
   subjects,
 } from "../db/schema.js";
-import type { ApiEnv } from "../env.js";
+import type { AppConfigEnv } from "../env.js";
 import { AppError, forbiddenError, validationError } from "../http/errors.js";
 import type { AiEngineClient } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
@@ -34,7 +34,7 @@ import { logAuditEvent } from "./audit-service.js";
 import { assertSubjectAccess } from "./subject-access.js";
 
 export interface AiRunsServiceDeps {
-  env: ApiEnv;
+  env: AppConfigEnv;
   db: Db;
   logger: Logger;
   aiEngineClient: AiEngineClient;
