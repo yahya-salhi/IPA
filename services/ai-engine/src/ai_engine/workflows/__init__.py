@@ -10,6 +10,22 @@ from .contracts import (
     SourceReference,
     WorkflowExecuteRequest,
 )
+from .pedagogical_plan import (
+    PLAN_PROMPT_VERSION,
+    PLAN_SCHEMA_VERSION,
+    build_pedagogical_plan_graph,
+    stream_pedagogical_plan,
+)
+from .plan_contracts import (
+    PLAN_MOCK_SCENARIOS,
+    CheckpointFrameV11,
+    EventFrameV11,
+    PedagogicalPlanOutput,
+    PlanSourceCitation,
+    PlanWorkflowRequest,
+    ResultFrameV11,
+    ResultPayloadV11,
+)
 from .source_grounding_check import (
     PROMPT_VERSION,
     SCHEMA_VERSION,
@@ -18,18 +34,30 @@ from .source_grounding_check import (
 )
 
 __all__ = [
+    "PLAN_MOCK_SCENARIOS",
+    "PLAN_PROMPT_VERSION",
+    "PLAN_SCHEMA_VERSION",
     "PROMPT_VERSION",
     "SCHEMA_VERSION",
     "AgentMetadata",
     "AuthorizedSourceContext",
     "CheckpointFrame",
+    "CheckpointFrameV11",
     "EventFrame",
+    "EventFrameV11",
+    "PedagogicalPlanOutput",
+    "PlanSourceCitation",
+    "PlanWorkflowRequest",
     "ResultFrame",
+    "ResultFrameV11",
+    "ResultPayloadV11",
     "ResumeCheckpointInput",
     "RunWarning",
     "SourceGroundingCheckOutput",
     "SourceReference",
     "WorkflowExecuteRequest",
+    "build_pedagogical_plan_graph",
     "build_source_grounding_graph",
+    "stream_pedagogical_plan",
     "stream_source_grounding_check",
 ]

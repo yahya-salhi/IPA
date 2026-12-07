@@ -14,11 +14,13 @@ from .base import (
     ProviderError,
     ProviderHealth,
     ProviderLocality,
+    ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     RerankResult,
     StructuredOutputValidationError,
     UnsupportedCapabilityError,
+    parse_retry_after_header,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -465,7 +467,11 @@ class OpenAIProvider:
     def _handle_response(self, response: httpx.Response) -> dict[str, Any]:
         if response.status_code in (401, 403):
             raise ProviderAuthenticationError()
-        if response.status_code == 429 or response.status_code >= 500:
+        if response.status_code == 429:
+            raise ProviderRateLimitError(
+                retry_after_seconds=parse_retry_after_header(response.headers.get("Retry-After"))
+            )
+        if response.status_code >= 500:
             raise ProviderUnavailableError()
         if response.status_code >= 400:
             raise ProviderError(

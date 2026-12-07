@@ -13,12 +13,14 @@ from .base import (
     ProviderError,
     ProviderHealth,
     ProviderLocality,
+    ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     RerankCandidateResult,
     RerankResult,
     StructuredOutputValidationError,
     UnsupportedCapabilityError,
+    parse_retry_after_header,
 )
 from .gemini_adapter import GeminiProvider
 from .mock_provider import MockProvider
@@ -53,6 +55,7 @@ __all__ = [
     "ProviderError",
     "ProviderHealth",
     "ProviderLocality",
+    "ProviderRateLimitError",
     "ProviderRegistry",
     "ProviderTimeoutError",
     "ProviderUnavailableError",
@@ -62,4 +65,5 @@ __all__ = [
     "UnsupportedCapabilityError",
     "build_provider",
     "build_provider_registry",
+    "parse_retry_after_header",
 ]
