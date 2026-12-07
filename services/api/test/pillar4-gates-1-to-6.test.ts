@@ -313,10 +313,10 @@ describe("Pillar 4 — PG17 Empirical Gates #1, #2, #3, #5 & #6", () => {
     const auditTargetId = randomUUID();
     await logAuditEvent(dbs.workerDb, {
       actorId: null,
-      action: "ai_run.pillar4_worker_probe",
+      action: "ai_run_lifecycle",
       targetType: "ai_run",
       targetId: auditTargetId,
-      metadata: { runId, verifiedBy: "workerDb" },
+      metadata: { runId, verifiedBy: "workerDb", probe: "pillar4_worker_probe" },
     });
 
     const [auditRow] = await dbs.ownerClient<Array<{ action: string; target_id: string }>>`
@@ -325,7 +325,7 @@ describe("Pillar 4 — PG17 Empirical Gates #1, #2, #3, #5 & #6", () => {
       WHERE target_id = ${auditTargetId}::uuid
     `;
     expect(auditRow).toEqual({
-      action: "ai_run.pillar4_worker_probe",
+      action: "ai_run_lifecycle",
       target_id: auditTargetId,
     });
   });

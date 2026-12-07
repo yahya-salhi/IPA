@@ -1,18 +1,12 @@
-import pino from "pino";
 import { loadApiEnv } from "./env.js";
 import { assertDatabaseIdentity, createDbFromUrl } from "./db/client.js";
 import { createApp } from "./app.js";
+import { createAppLogger } from "./http/logger.js";
 import { createHttpAiEngineClient } from "./services/ai-engine-client-http.js";
 import { createBullMqQueue } from "./services/ai-queue-bullmq.js";
 
 const env = loadApiEnv();
-const logger = pino({
-  level: env.LOG_LEVEL,
-  redact: {
-    paths: ["password", "passwordHash", "req.headers.cookie", "req.headers.authorization"],
-    censor: "[REDACTED]",
-  },
-});
+const logger = createAppLogger(env.LOG_LEVEL);
 
 const { db, client } = createDbFromUrl(env.API_DATABASE_URL);
 try {

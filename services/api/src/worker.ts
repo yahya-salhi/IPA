@@ -1,7 +1,7 @@
 import { Worker } from "bullmq";
-import pino from "pino";
 import { assertDatabaseIdentity, createDbFromUrl } from "./db/client.js";
 import { loadWorkerEnv } from "./env.js";
+import { createAppLogger } from "./http/logger.js";
 import { createHttpAiEngineClient } from "./services/ai-engine-client-http.js";
 import { createHttpSourceParser } from "./services/ai-engine-parser.js";
 import { createBullMqQueue, createRedisClient } from "./services/ai-queue-bullmq.js";
@@ -12,13 +12,7 @@ import {
 } from "./services/ai-worker-service.js";
 
 const env = loadWorkerEnv();
-const logger = pino({
-  level: env.LOG_LEVEL,
-  redact: {
-    paths: ["password", "passwordHash", "req.headers.cookie", "req.headers.authorization"],
-    censor: "[REDACTED]",
-  },
-});
+const logger = createAppLogger(env.LOG_LEVEL);
 
 const { db, client } = createDbFromUrl(env.WORKER_DATABASE_URL);
 try {
