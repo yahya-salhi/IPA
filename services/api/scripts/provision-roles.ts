@@ -54,6 +54,22 @@ export async function provisionRuntimeRoles(
   const { apiPassword, workerPassword } = validateRuntimePasswords(input);
 
   await client.begin(async (tx) => {
+    const [caller] = await tx<
+      Array<{ current_user: string; rolsuper: boolean; rolcreaterole: boolean }>
+    >`
+      SELECT
+        current_user::text AS current_user,
+        r.rolsuper,
+        r.rolcreaterole
+      FROM pg_catalog.pg_roles r
+      WHERE r.rolname = current_user
+    `;
+    if (!caller?.rolsuper) {
+      throw new Error(
+        `Role provisioning requires trusted bootstrap (superuser) privileges, but connected as "${caller?.current_user ?? "unknown"}" (rolsuper=${caller?.rolsuper ?? false}, rolcreaterole=${caller?.rolcreaterole ?? false}). Run trusted bootstrap provisioning separately before Arrangement A migrations.`,
+      );
+    }
+
     const roles = await tx<Array<{ rolname: string }>>`
       SELECT rolname::text AS rolname
       FROM pg_catalog.pg_roles

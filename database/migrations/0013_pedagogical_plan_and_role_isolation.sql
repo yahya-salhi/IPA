@@ -99,29 +99,155 @@ CREATE TRIGGER seances_approved_immutability
 -- =============================================================================
 
 DO $$
+DECLARE
+  v_owner text := current_user;
+  v_is_super boolean := false;
+  v_role_name text;
+  v_role record;
+  v_required_roles text[] := ARRAY[
+    'ipa_api',
+    'ipa_worker',
+    'ipa_lock_helper_owner',
+    'ipa_learner_view_owner',
+    'ipa_learner_reader'
+  ];
+  v_internal_nologin_roles text[] := ARRAY[
+    'ipa_lock_helper_owner',
+    'ipa_learner_view_owner',
+    'ipa_learner_reader'
+  ];
+  v_req_helper text;
+  v_has_exact_membership boolean;
+  v_has_bad_membership boolean;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_api') THEN
-    CREATE ROLE ipa_api
-      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-  ELSE
-    ALTER ROLE ipa_api
-      NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-  END IF;
+  SELECT r.rolsuper INTO v_is_super
+  FROM pg_catalog.pg_roles r
+  WHERE r.rolname = v_owner;
 
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_worker') THEN
-    CREATE ROLE ipa_worker
-      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-  ELSE
-    ALTER ROLE ipa_worker
-      NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
-  END IF;
+  IF coalesce(v_is_super, false) THEN
+    -- Superuser / trusted bootstrap path (Arrangement B): idempotent role creation & hardening
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_api') THEN
+      CREATE ROLE ipa_api
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    ELSE
+      ALTER ROLE ipa_api
+        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_lock_helper_owner') THEN
-    CREATE ROLE ipa_lock_helper_owner
-      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_worker') THEN
+      CREATE ROLE ipa_worker
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    ELSE
+      ALTER ROLE ipa_worker
+        NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_lock_helper_owner') THEN
+      CREATE ROLE ipa_lock_helper_owner
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    ELSE
+      ALTER ROLE ipa_lock_helper_owner
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_learner_view_owner') THEN
+      CREATE ROLE ipa_learner_view_owner
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    ELSE
+      ALTER ROLE ipa_learner_view_owner
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ipa_learner_reader') THEN
+      CREATE ROLE ipa_learner_reader
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    ELSE
+      ALTER ROLE ipa_learner_reader
+        NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    END IF;
   ELSE
-    ALTER ROLE ipa_lock_helper_owner
-      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+    -- Non-superuser path (Arrangement A): zero role or membership DDL; fail-closed verification
+    FOREACH v_role_name IN ARRAY v_required_roles LOOP
+      SELECT
+        r.rolname,
+        r.rolsuper,
+        r.rolcreatedb,
+        r.rolcreaterole,
+        r.rolinherit,
+        r.rolreplication,
+        r.rolbypassrls,
+        r.rolcanlogin
+      INTO v_role
+      FROM pg_catalog.pg_roles r
+      WHERE r.rolname = v_role_name;
+
+      IF NOT FOUND THEN
+        RAISE EXCEPTION
+          'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: required role "%" is missing. Trusted bootstrap must provision roles and memberships before Migration 0013 can run as non-superuser "%".',
+          v_role_name, v_owner;
+      END IF;
+
+      IF v_role.rolsuper
+         OR v_role.rolcreatedb
+         OR v_role.rolcreaterole
+         OR v_role.rolinherit
+         OR v_role.rolreplication
+         OR v_role.rolbypassrls THEN
+        RAISE EXCEPTION
+          'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: role "%" has invalid security attributes (rolsuper=%, rolcreatedb=%, rolcreaterole=%, rolinherit=%, rolreplication=%, rolbypassrls=%). Trusted bootstrap must configure non-privileged attributes before Migration 0013 can run as non-superuser "%".',
+          v_role_name, v_role.rolsuper, v_role.rolcreatedb, v_role.rolcreaterole, v_role.rolinherit, v_role.rolreplication, v_role.rolbypassrls, v_owner;
+      END IF;
+
+      IF v_role_name = ANY(v_internal_nologin_roles) AND v_role.rolcanlogin THEN
+        RAISE EXCEPTION
+          'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: internal role "%" must have NOLOGIN (rolcanlogin=true). Trusted bootstrap must correct role attributes before Migration 0013 can run as non-superuser "%".',
+          v_role_name, v_owner;
+      END IF;
+    END LOOP;
+
+    IF EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_auth_members am
+      INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+      INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+      WHERE r.rolname = 'ipa_learner_reader'
+        AND m.rolname = v_owner
+    ) THEN
+      RAISE EXCEPTION
+        'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: migration owner "%" must not be a member of "ipa_learner_reader". Trusted bootstrap must revoke stale membership before Migration 0013 can proceed.',
+        v_owner;
+    END IF;
+
+    FOREACH v_req_helper IN ARRAY ARRAY['ipa_lock_helper_owner', 'ipa_learner_view_owner'] LOOP
+      SELECT
+        EXISTS (
+          SELECT 1
+          FROM pg_catalog.pg_auth_members am
+          INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+          INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+          WHERE r.rolname = v_req_helper
+            AND m.rolname = v_owner
+            AND am.inherit_option = false
+            AND am.set_option = true
+            AND am.admin_option = false
+        ),
+        EXISTS (
+          SELECT 1
+          FROM pg_catalog.pg_auth_members am
+          INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+          INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+          WHERE r.rolname = v_req_helper
+            AND m.rolname = v_owner
+            AND (am.inherit_option <> false OR am.set_option <> true OR am.admin_option <> false)
+        )
+      INTO v_has_exact_membership, v_has_bad_membership;
+
+      IF NOT v_has_exact_membership OR v_has_bad_membership THEN
+        RAISE EXCEPTION
+          'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: migration owner "%" requires membership in "%" with exact options (INHERIT FALSE, SET TRUE, ADMIN FALSE; exact=%, invalid_extra=%). Trusted bootstrap must provision helper-owner memberships before Migration 0013 can proceed.',
+          v_owner, v_req_helper, v_has_exact_membership, v_has_bad_membership;
+      END IF;
+    END LOOP;
   END IF;
 END
 $$;
@@ -1380,11 +1506,15 @@ CREATE TRIGGER source_index_manifests_api_update_guard
 DO $$
 DECLARE
   v_owner text := current_user;
+  v_is_super boolean := false;
   v_db text := pg_catalog.current_database();
   v_tbl text;
   v_fn record;
   v_seq record;
   v_def_ns record;
+  v_req_helper text;
+  v_has_exact_membership boolean;
+  v_has_bad_membership boolean;
   v_all_tables text[] := ARRAY[
     'users', 'roles', 'user_roles', 'subjects', 'audit_events',
     'source_documents', 'source_document_versions', 'curriculum_versions',
@@ -1398,18 +1528,82 @@ DECLARE
     'session_template_versions', 'schema_migrations'
   ];
 BEGIN
+  SELECT r.rolsuper INTO v_is_super
+  FROM pg_catalog.pg_roles r
+  WHERE r.rolname = v_owner;
+
   -- 11.1 Closed pg_auth_members allowlist (clean up 0012:69 ipa_learner_reader membership on owner)
-  IF v_owner <> 'ipa_learner_reader' THEN
-    EXECUTE pg_catalog.format('REVOKE ipa_learner_reader FROM %I', v_owner);
+  IF coalesce(v_is_super, false) THEN
+    IF v_owner <> 'ipa_learner_reader' AND EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_auth_members am
+      INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+      INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+      WHERE r.rolname = 'ipa_learner_reader' AND m.rolname = v_owner
+    ) THEN
+      EXECUTE pg_catalog.format('REVOKE ipa_learner_reader FROM %I', v_owner);
+    END IF;
+    FOREACH v_req_helper IN ARRAY ARRAY['ipa_lock_helper_owner', 'ipa_learner_view_owner'] LOOP
+      IF EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_auth_members am
+        INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+        INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+        WHERE r.rolname = v_req_helper AND m.rolname = v_owner
+      ) THEN
+        EXECUTE pg_catalog.format('REVOKE %I FROM %I', v_req_helper, v_owner);
+      END IF;
+      EXECUTE pg_catalog.format(
+        'GRANT %I TO %I WITH INHERIT FALSE, SET TRUE, ADMIN FALSE',
+        v_req_helper, v_owner
+      );
+    END LOOP;
+  ELSE
+    -- Non-superuser Arrangement A: zero membership DDL; re-verify closed membership prerequisites
+    IF EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_auth_members am
+      INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+      INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+      WHERE r.rolname = 'ipa_learner_reader'
+        AND m.rolname = v_owner
+    ) THEN
+      RAISE EXCEPTION
+        'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: migration owner "%" must not be a member of "ipa_learner_reader". Trusted bootstrap must revoke stale membership before Migration 0013 can proceed.',
+        v_owner;
+    END IF;
+
+    FOREACH v_req_helper IN ARRAY ARRAY['ipa_lock_helper_owner', 'ipa_learner_view_owner'] LOOP
+      SELECT
+        EXISTS (
+          SELECT 1
+          FROM pg_catalog.pg_auth_members am
+          INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+          INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+          WHERE r.rolname = v_req_helper
+            AND m.rolname = v_owner
+            AND am.inherit_option = false
+            AND am.set_option = true
+            AND am.admin_option = false
+        ),
+        EXISTS (
+          SELECT 1
+          FROM pg_catalog.pg_auth_members am
+          INNER JOIN pg_catalog.pg_roles r ON r.oid = am.roleid
+          INNER JOIN pg_catalog.pg_roles m ON m.oid = am.member
+          WHERE r.rolname = v_req_helper
+            AND m.rolname = v_owner
+            AND (am.inherit_option <> false OR am.set_option <> true OR am.admin_option <> false)
+        )
+      INTO v_has_exact_membership, v_has_bad_membership;
+
+      IF NOT v_has_exact_membership OR v_has_bad_membership THEN
+        RAISE EXCEPTION
+          'MIGRATION_0013_ARRANGEMENT_A_PREREQUISITE_FAILED: migration owner "%" requires membership in "%" with exact options (INHERIT FALSE, SET TRUE, ADMIN FALSE; exact=%, invalid_extra=%). Trusted bootstrap must provision helper-owner memberships before Migration 0013 can proceed.',
+          v_owner, v_req_helper, v_has_exact_membership, v_has_bad_membership;
+      END IF;
+    END LOOP;
   END IF;
-  EXECUTE pg_catalog.format(
-    'GRANT ipa_lock_helper_owner TO %I WITH INHERIT FALSE, SET TRUE, ADMIN FALSE',
-    v_owner
-  );
-  EXECUTE pg_catalog.format(
-    'GRANT ipa_learner_view_owner TO %I WITH INHERIT FALSE, SET TRUE, ADMIN FALSE',
-    v_owner
-  );
 
   -- 11.2 Database privileges (Micro-Decision 1.4: revoke PUBLIC CONNECT/TEMP/CREATE; explicit CONNECT only)
   EXECUTE pg_catalog.format(
