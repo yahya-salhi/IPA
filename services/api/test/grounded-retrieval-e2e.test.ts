@@ -11,6 +11,7 @@ import type {
   EngineEmbedResponse,
   FormateurRetrievalQueryResponse,
   NdjsonStreamFrame,
+  NdjsonStreamFrameV11,
   ParsedDocument,
 } from "@ipa/contracts";
 import { createApp } from "../src/app.js";
@@ -35,6 +36,7 @@ import type {
   AiEngineClient,
   EngineExecuteWorkflowInput,
   EngineHealthSnapshot,
+  EnginePlanWorkflowInput,
 } from "../src/ports/ai-engine-client.js";
 import type { AiRunQueue, EnqueueAiJobInput } from "../src/ports/ai-queue.js";
 import type { SourceParser } from "../src/ports/source-parser.js";
@@ -177,6 +179,11 @@ describe("Ticket 07 E2E — Formateur/Learner isolation, sessions, citations, pr
         };
       },
       async *executeWorkflow(_input: EngineExecuteWorkflowInput): AsyncIterable<NdjsonStreamFrame> {
+        // Unused in Ticket 07 retrieval tests.
+      },
+      async *executePlanWorkflow(
+        _input: EnginePlanWorkflowInput,
+      ): AsyncIterable<NdjsonStreamFrameV11> {
         // Unused in Ticket 07 retrieval tests.
       },
     };

@@ -8,6 +8,7 @@ import {
   type EngineEmbedResponse,
   type EngineHealthSnapshot,
   type NdjsonStreamFrame,
+  type NdjsonStreamFrameV11,
   type SourceCategory,
 } from "@ipa/contracts";
 import type { Db } from "../src/db/client.js";
@@ -21,6 +22,7 @@ import { AppError } from "../src/http/errors.js";
 import type {
   AiEngineClient,
   EngineExecuteWorkflowInput,
+  EnginePlanWorkflowInput,
 } from "../src/ports/ai-engine-client.js";
 import {
   queryFormateurEnrichmentCandidates,
@@ -106,6 +108,11 @@ function createFakeAiEngineClient(options?: {
       };
     },
     async *executeWorkflow(_input: EngineExecuteWorkflowInput): AsyncIterable<NdjsonStreamFrame> {
+      // Unused in Stage 1 tests.
+    },
+    async *executePlanWorkflow(
+      _input: EnginePlanWorkflowInput,
+    ): AsyncIterable<NdjsonStreamFrameV11> {
       // Unused in Stage 1 tests.
     },
   };

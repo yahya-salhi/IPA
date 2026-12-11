@@ -145,6 +145,49 @@ export async function assertAiAvailable(deps: {
   };
 }
 
+export interface SequentialPlanRepairAvailabilityResult {
+  enabled: boolean;
+  disableReasons: AiDisableReason[];
+}
+
+/**
+ * Ticket 08 — H1-T3 Option A sequential best-effort decision-point availability check.
+ *
+ * Used strictly AFTER `schema_repair_claimed` commits and BEFORE dispatching
+ * `executePlanWorkflow(mode = "repair")`. Never uses `Promise.all` and leaves
+ * existing parallel availability helpers unchanged for Ticket 06/07 workflows:
+ * 1. Static Node `AI_ENABLED = false` short-circuits immediately with `["env_api_disabled"]`
+ *    and ZERO Python Health call or DB read.
+ * 2. Otherwise completes `aiEngineClient.getHealth()` FIRST.
+ * 3. Then performs a fresh, uncached PostgreSQL read of `ai_runtime_settings.ai_enabled`.
+ * 4. Evaluates `evaluateEffectiveAiAvailability` and returns immediately with zero
+ *    intervening awaited operations.
+ */
+export async function checkSequentialPlanRepairAvailability(deps: {
+  env: WorkerConfigEnv;
+  db: Db;
+  aiEngineClient: AiEngineClient;
+}): Promise<SequentialPlanRepairAvailabilityResult> {
+  if (!deps.env.AI_ENABLED) {
+    return {
+      enabled: false,
+      disableReasons: ["env_api_disabled"],
+    };
+  }
+  const engineHealth = await deps.aiEngineClient.getHealth();
+  const runtime = await readRuntimeToggle(deps.db);
+  const { effectiveEnabled, disableReasons } = evaluateEffectiveAiAvailability({
+    envApiEnabled: deps.env.AI_ENABLED,
+    engineReachable: engineHealth.reachable,
+    envEngineEnabled: engineHealth.aiEngineEnabled,
+    runtimeEnabled: runtime.aiEnabled,
+  });
+  return {
+    enabled: effectiveEnabled,
+    disableReasons,
+  };
+}
+
 export async function updateAiRuntimeToggle(
   db: Db,
   input: { actorId: string; enabled: boolean; reason?: string },

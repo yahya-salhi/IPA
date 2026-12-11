@@ -7,7 +7,7 @@ import type { Express } from "express";
 import pino from "pino";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { NdjsonStreamFrame, ParsedDocument } from "@ipa/contracts";
+import type { NdjsonStreamFrame, NdjsonStreamFrameV11, ParsedDocument } from "@ipa/contracts";
 import { createApp } from "../src/app.js";
 import type { Db } from "../src/db/client.js";
 import {
@@ -27,6 +27,7 @@ import {
   type AiEngineClient,
   type EngineExecuteWorkflowInput,
   type EngineHealthSnapshot,
+  type EnginePlanWorkflowInput,
 } from "../src/ports/ai-engine-client.js";
 import type { AiRunQueue, EnqueueAiJobInput } from "../src/ports/ai-queue.js";
 import type { SourceParser } from "../src/ports/source-parser.js";
@@ -126,6 +127,12 @@ function makeFakeEngineClient(options?: {
         return options.onExecute(input, execOptions?.signal);
       }
       return defaultStream(input);
+    },
+
+    async *executePlanWorkflow(
+      _input: EnginePlanWorkflowInput,
+    ): AsyncIterable<NdjsonStreamFrameV11> {
+      // Unused in Ticket 06 source_grounding_check tests.
     },
   };
 }

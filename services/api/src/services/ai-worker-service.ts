@@ -37,6 +37,7 @@ import type { SourceParser } from "../ports/source-parser.js";
 import { reapOrphanedManifestLeases } from "../repositories/source-index-repository.js";
 import { evaluateEffectiveAiAvailability, readRuntimeToggle } from "./ai-status-service.js";
 import { logAuditEvent } from "./audit-service.js";
+import { executePedagogicalPlanJob } from "./plan-worker-pipeline.js";
 import { executeSourceIndexRebuild } from "./source-indexing-service.js";
 
 export interface AiWorkerDeps {
@@ -57,6 +58,10 @@ export interface ProcessJobHooks {
   afterClaim?: (info: { jobId: string; leaseToken: string }) => Promise<void>;
   afterCheckpointCommitted?: (checkpointKey: string) => Promise<void>;
   beforeFinalCommit?: (info: { jobId: string; leaseToken: string }) => Promise<void>;
+  /** Ticket 08 optional hook invoked after repairable generate result, before H1-A pre-claim check. */
+  beforeRepairClaimCheck?: () => Promise<void>;
+  /** Ticket 08 optional hook invoked after schema_repair_claimed commits, before H1-T3 sequential final check. */
+  afterRepairClaimCommitted?: () => Promise<void>;
 }
 
 export interface ProcessJobOutcome {
@@ -705,6 +710,24 @@ export async function processAiRunJob(
 
   if (input.hooks?.afterClaim) {
     await input.hooks.afterClaim({ jobId: claimed.jobId, leaseToken });
+  }
+
+  // Ticket 08: Delegate `pedagogical_plan_generation` BEFORE the generic post-claim Kill Switch
+  // deferral so a redelivered job holding `schema_repair_claimed` without CP #3 terminates
+  // deterministically under ADR-05 §4.3 instead of being deferred as an ordinary Kill Switch pause.
+  if (claimed.run.workflow === "pedagogical_plan_generation") {
+    return executePedagogicalPlanJob(deps, {
+      claimed,
+      retryEpoch: input.retryEpoch,
+      leaseToken,
+      hooks: input.hooks,
+      shared: {
+        isAiEffectivelyEnabled,
+        releaseLeaseForAiDisabled,
+        buildBullMqJobId,
+        renewLease,
+      },
+    });
   }
 
   // Re-check Kill Switch right after claim before invoking Python (covers claim-time race).
