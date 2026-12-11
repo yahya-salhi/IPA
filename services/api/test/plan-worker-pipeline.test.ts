@@ -561,6 +561,7 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
     deliveryType?: "theoretical" | "practical" | "mixed";
     plannedMinutes?: number;
     skipIndexing?: boolean;
+    omitPdmAndSourceLinks?: boolean;
   }): Promise<SeededWorkerFixture> {
     const subjectId = randomUUID();
     const cv1Id = randomUUID();
@@ -705,10 +706,12 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
       await dbs.ownerClient`
         UPDATE public.source_documents SET current_version_id = ${docVersionIds[cat]}::uuid WHERE id = ${docIds[cat]}::uuid
       `;
-      await dbs.ownerClient`
-        INSERT INTO public.curriculum_version_sources (curriculum_version_id, source_document_version_id)
-        VALUES (${cv2Id}::uuid, ${docVersionIds[cat]}::uuid)
-      `;
+      if (!(options?.omitPdmAndSourceLinks && cat === "pdm")) {
+        await dbs.ownerClient`
+          INSERT INTO public.curriculum_version_sources (curriculum_version_id, source_document_version_id)
+          VALUES (${cv2Id}::uuid, ${docVersionIds[cat]}::uuid)
+        `;
+      }
     }
 
     await dbs.ownerClient`
@@ -731,13 +734,15 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
       INSERT INTO public.evaluation_criteria (curriculum_version_id, code, description)
       VALUES (${cv2Id}::uuid, 'CE1', 'Validation de la connectivité inter-VLAN sans fuite')
     `;
-    await dbs.ownerClient`
-      INSERT INTO public.curriculum_source_links (curriculum_version_id, field_path, document_version_id, location)
-      VALUES
-        (${cv2Id}::uuid, 'modules[0].title', ${docVersionIds.pdm}::uuid, 'Page 1'),
-        (${cv2Id}::uuid, 'sequences[0].title', ${docVersionIds.pdm}::uuid, 'Page 2'),
-        (${cv2Id}::uuid, 'sequences[0].seances[0].plannedMinutes', ${docVersionIds.pdm}::uuid, 'Page 3')
-    `;
+    if (!options?.omitPdmAndSourceLinks) {
+      await dbs.ownerClient`
+        INSERT INTO public.curriculum_source_links (curriculum_version_id, field_path, document_version_id, location)
+        VALUES
+          (${cv2Id}::uuid, 'modules[0].title', ${docVersionIds.pdm}::uuid, 'Page 1'),
+          (${cv2Id}::uuid, 'sequences[0].title', ${docVersionIds.pdm}::uuid, 'Page 2'),
+          (${cv2Id}::uuid, 'sequences[0].seances[0].plannedMinutes', ${docVersionIds.pdm}::uuid, 'Page 3')
+      `;
+    }
     await dbs.ownerClient`
       UPDATE public.curriculum_versions SET status = 'approved', approved_by = ${formateurId}::uuid, approved_at = now()
       WHERE id = ${cv2Id}::uuid
@@ -1296,7 +1301,7 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
       expect(outputs).toHaveLength(3);
     }
 
-    // 8. secret_leak -> Stage 4 rejects fail-closed with PLAN_INTEGRITY_FAILED and ZERO echoed secret token!
+    // 8. secret_leak -> Stage 2/4 rejects fail-closed BEFORE committing CP #3 with PLAN_INTEGRITY_FAILED and ZERO echoed secret token in ANY table!
     {
       const fx = await seedIndexedSubjectFixture();
       const { runId } = await enqueuePlanRunInDb(fx, { mockScenario: "secret_leak" });
@@ -1308,6 +1313,13 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
       expect(run?.errorCode).toBe("PLAN_INTEGRITY_FAILED");
       expect(run?.errorMessage ?? "").not.toContain("sk_test_mockSyntheticLeakToken000001");
 
+      const checkpoints = await dbs.ownerDb
+        .select()
+        .from(aiRunCheckpoints)
+        .where(eq(aiRunCheckpoints.runId, runId));
+      expect(checkpoints.some((c) => c.checkpointKey === "model_output_validated")).toBe(false);
+      expect(JSON.stringify(checkpoints)).not.toContain("sk_test_mockSyntheticLeakToken000001");
+
       const events = await dbs.ownerDb.select().from(aiRunEvents).where(eq(aiRunEvents.runId, runId));
       expect(JSON.stringify(events)).not.toContain("sk_test_mockSyntheticLeakToken000001");
 
@@ -1316,8 +1328,10 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
         .from(sessionTemplateVersions)
         .where(eq(sessionTemplateVersions.sessionTemplateId, fx.templateId));
       const outputs = await dbs.ownerDb.select().from(aiRunOutputs).where(eq(aiRunOutputs.runId, runId));
+      const sources = await dbs.ownerDb.select().from(aiRunSources).where(eq(aiRunSources.runId, runId));
       expect(versions).toHaveLength(0);
       expect(outputs).toHaveLength(0);
+      expect(sources).toHaveLength(0);
     }
   });
 
@@ -1464,6 +1478,23 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
       expect(res).toEqual({ outcome: "failed", status: "failed" });
       const [run] = await dbs.ownerDb.select().from(aiRuns).where(eq(aiRuns.id, runId));
       expect(run?.errorCode).toBe("SOURCE_INDEX_NOT_READY");
+    }
+
+    // Stage 1 SOURCE_NOT_FOUND populates ai_runs.warnings_json while keeping rejected_citations_json empty (ADR-05 §3.2)
+    {
+      const fx = await seedIndexedSubjectFixture({ omitPdmAndSourceLinks: true });
+      const { runId } = await enqueuePlanRunInDb(fx, { maxAttempts: 3 });
+      const { client, planCalls } = makeDefaultMockClient();
+      const res = await processAiRunJob(makeWorkerDeps(client), { runId, retryEpoch: 1 });
+      expect(res).toEqual({ outcome: "failed", status: "failed" });
+      expect(planCalls).toHaveLength(0);
+
+      const [run] = await dbs.ownerDb.select().from(aiRuns).where(eq(aiRuns.id, runId));
+      expect(run?.errorCode).toBe("SOURCE_NOT_FOUND");
+      expect(run?.rejectedCitationsJson).toEqual([]);
+      expect(run?.warningsJson.length).toBeGreaterThan(0);
+      expect(run?.warningsJson.some((w) => w.code === "SOURCE_NOT_FOUND")).toBe(true);
+      expect(run?.warningsJson.some((w) => w.code === "PDM_SOURCE_NOT_PROVIDED")).toBe(true);
     }
   });
 

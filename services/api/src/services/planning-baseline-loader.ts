@@ -93,6 +93,16 @@ const OFFICIAL_CATEGORY_ORDER: readonly SourceCategory[] = [
 
 const MAX_STAGE1_QUERY_LENGTH = 1500;
 
+export class Stage1SourceNotFoundError extends AppError {
+  readonly warnings: readonly AiRunWarning[];
+
+  constructor(message: string, warnings: readonly AiRunWarning[]) {
+    super(409, "SOURCE_NOT_FOUND", message);
+    this.name = "Stage1SourceNotFoundError";
+    this.warnings = warnings;
+  }
+}
+
 export interface BuildTemplatePlanningBaselineInput {
   sessionTemplateId: string;
 }
@@ -1427,7 +1437,30 @@ export async function assemblePlanStage1Context(
   });
 
   if (!sufficiency.ok) {
-    throw new AppError(409, sufficiency.errorCode, sufficiency.message);
+    const insufficiencyWarnings: AiRunWarning[] = [
+      ...warnings,
+      {
+        code: "SOURCE_NOT_FOUND",
+        message: sufficiency.message,
+        requiresInstructorReview: true,
+      },
+    ];
+    if (retrievalBucketStatuses.pdm === "document_not_provided") {
+      insufficiencyWarnings.push({
+        code: "PDM_SOURCE_NOT_PROVIDED",
+        message:
+          "Aucun document Programme d'études (pdm) n'est associé à cette version de curriculum.",
+        requiresInstructorReview: true,
+      });
+    } else if (retrievalBucketStatuses.pdm === "source_not_found") {
+      insufficiencyWarnings.push({
+        code: "PDM_RETRIEVAL_NOT_FOUND",
+        message:
+          "Aucun fragment pertinent du Programme d'études (pdm) n'a été retrouvé pour cette séance.",
+        requiresInstructorReview: true,
+      });
+    }
+    throw new Stage1SourceNotFoundError(sufficiency.message, insufficiencyWarnings);
   }
 
   warnings.push(...sufficiency.warnings);

@@ -145,10 +145,10 @@ export async function assertAiAvailable(deps: {
   };
 }
 
-export interface SequentialPlanRepairAvailabilityResult {
+export type SequentialPlanRepairAvailabilityResult = {
   enabled: boolean;
   disableReasons: AiDisableReason[];
-}
+};
 
 /**
  * Ticket 08 — H1-T3 Option A sequential best-effort decision-point availability check.

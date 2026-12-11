@@ -2163,6 +2163,90 @@ describe("Ticket 08 — Slice 4A.3 Mandatory Matrices: H1-A (H1-T1..H1-T7 & H1-T
     expect(versions).toHaveLength(0);
   });
 
+  it("ADR-05 §7 CP #3 resume unconditional live auth: fails closed BEFORE Stage 3/4 on revoked compatibility (STALE_AUTHORIZATION_CONTEXT) and superseded curriculum (CURRICULUM_NOT_APPROVED), even when CP #3 has invalid citations", async () => {
+    const fabricatedCitation = [
+      {
+        citation_id: "cit-fab-cp3",
+        ref_kind: "retrieved_chunk",
+        chunk_id: "00000000-0000-4000-8000-00000000dead",
+        baseline_ref: null,
+        claim_type: "official_requirement",
+        target_section: "objectives",
+        claim: "Citation fabriquée pour prouver que l'autorisation live s'exécute avant l'étape 3.",
+      },
+    ];
+
+    // Subcase A: Revoked compatibility binding before CP #3 resume -> STALE_AUTHORIZATION_CONTEXT (NOT CITATION_VERIFICATION_FAILED!)
+    {
+      const fx = await seedFixture();
+      const { runId } = await enqueueRun(fx, { includeEnrichment: true, publishInitialOutbox: true });
+      const { client, planCalls } = makeClient({
+        onPlan: (input) => streamValidPlanFrames(input, { customCitations: fabricatedCitation }),
+      });
+
+      const res1 = await processAiRunJob(makeDeps(client), {
+        runId,
+        retryEpoch: 1,
+        hooks: {
+          async afterCheckpointCommitted(key) {
+            if (key === "model_output_validated") {
+              await setRuntimeKillSwitch(false);
+            }
+          },
+        },
+      });
+      expect(res1).toEqual({ outcome: "deferred_ai_disabled", status: "queued" });
+
+      await dbs.ownerClient`
+        UPDATE public.amendment_version_compatibilities
+        SET revoked_at = now(), revoked_by = ${formateurId}::uuid, revocation_reason = 'Révoquée pendant pause'
+        WHERE id = ${fx.compatId}::uuid
+      `;
+      await setRuntimeKillSwitch(true);
+
+      const res2 = await processAiRunJob(makeDeps(client), { runId, retryEpoch: 1 });
+      expect(res2).toEqual({ outcome: "failed", status: "failed" });
+      expect(planCalls).toHaveLength(1);
+
+      const [run] = await dbs.ownerDb.select().from(aiRuns).where(eq(aiRuns.id, runId));
+      expect(run?.errorCode).toBe("STALE_AUTHORIZATION_CONTEXT");
+    }
+
+    // Subcase B: Superseded curriculum before CP #3 resume -> CURRICULUM_NOT_APPROVED (NOT CITATION_VERIFICATION_FAILED!)
+    {
+      const fx = await seedFixture();
+      const { runId } = await enqueueRun(fx, { includeEnrichment: true, publishInitialOutbox: true });
+      const { client, planCalls } = makeClient({
+        onPlan: (input) => streamValidPlanFrames(input, { customCitations: fabricatedCitation }),
+      });
+
+      const res1 = await processAiRunJob(makeDeps(client), {
+        runId,
+        retryEpoch: 1,
+        hooks: {
+          async afterCheckpointCommitted(key) {
+            if (key === "model_output_validated") {
+              await setRuntimeKillSwitch(false);
+            }
+          },
+        },
+      });
+      expect(res1).toEqual({ outcome: "deferred_ai_disabled", status: "queued" });
+
+      await dbs.ownerClient`
+        UPDATE public.curriculum_versions SET status = 'superseded' WHERE id = ${fx.cv2Id}::uuid
+      `;
+      await setRuntimeKillSwitch(true);
+
+      const res2 = await processAiRunJob(makeDeps(client), { runId, retryEpoch: 1 });
+      expect(res2).toEqual({ outcome: "failed", status: "failed" });
+      expect(planCalls).toHaveLength(1);
+
+      const [run] = await dbs.ownerDb.select().from(aiRuns).where(eq(aiRuns.id, runId));
+      expect(run?.errorCode).toBe("CURRICULUM_NOT_APPROVED");
+    }
+  });
+
   it("R1-T8: Deduplicated chunk citations sharing 1 ai_run_sources row succeed cleanly, while tampered provenance / orphan ai_run_sources fail closed with IP504", async () => {
     // 1. Valid duplicate chunk citations sharing one deduplicated ai_run_sources row succeed cleanly under Migration 0013 triggers!
     {

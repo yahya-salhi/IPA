@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import {
+  aiRunWarningSchema,
+  chunkOriginSchema,
+  embeddingIdentitySchema,
+  formateurRetrievedChunkSchema,
   planGenerationInputsSchema,
   planMockScenarioSchema,
+  retrievalBucketStatusesSchema,
+  sessionDeliveryTypeSchema,
+  templatePlanningBaselineSchema,
   type AiRunWarning,
   type NdjsonStreamFrameV11,
   type PlanGenerationInputs,
@@ -16,8 +24,10 @@ import {
   aiRunOutputs,
   aiRunSources,
   aiRuns,
+  amendmentVersionCompatibilities,
   backgroundJobs,
   curriculumVersions,
+  instructorAmendments,
   jobOutbox,
   sessionTemplateVersions,
   subjects,
@@ -36,7 +46,11 @@ import {
   buildPedagogicalPlanValidationReport,
   validatePedagogicalPlanContent,
 } from "../domain/pedagogical-plan-validation.js";
-import { scanForHighConfidenceSecrets, scrubSecretsInString } from "../domain/secret-scanner.js";
+import {
+  scanForHighConfidenceSecrets,
+  scrubSecretsInString,
+  type SecretScanFinding,
+} from "../domain/secret-scanner.js";
 import { AppError } from "../http/errors.js";
 import {
   AiEngineRequestError,
@@ -46,6 +60,7 @@ import { checkSequentialPlanRepairAvailability } from "./ai-status-service.js";
 import type { AiWorkerDeps, ProcessJobHooks, ProcessJobOutcome } from "./ai-worker-service.js";
 import { logAuditEvent } from "./audit-service.js";
 import {
+  Stage1SourceNotFoundError,
   assemblePlanStage1Context,
   type PlanStage1ContextSnapshot,
 } from "./planning-baseline-loader.js";
@@ -85,7 +100,7 @@ class PlanLeaseLostError extends Error {
   }
 }
 
-export interface PlanWorkerSharedHelpers {
+export type PlanWorkerSharedHelpers = {
   isAiEffectivelyEnabled: (deps: AiWorkerDeps) => Promise<boolean>;
   releaseLeaseForAiDisabled: (
     db: Db,
@@ -99,24 +114,24 @@ export interface PlanWorkerSharedHelpers {
   ) => Promise<boolean>;
   buildBullMqJobId: (runId: string, retryEpoch: number, dispatchSeq: number) => string;
   renewLease: (db: Db, jobId: string, leaseToken: string, leaseMs: number) => Promise<boolean>;
-}
+};
 
-export interface ClaimedPlanJob {
+export type ClaimedPlanJob = {
   jobId: string;
   run: typeof aiRuns.$inferSelect;
   attemptNumber: number;
   maxAttempts: number;
-}
+};
 
-export interface ExecutePedagogicalPlanJobInput {
+export type ExecutePedagogicalPlanJobInput = {
   claimed: ClaimedPlanJob;
   retryEpoch: number;
   leaseToken: string;
   hooks?: ProcessJobHooks;
   shared: PlanWorkerSharedHelpers;
-}
+};
 
-interface PlanEngineMetadata {
+type PlanEngineMetadata = {
   workflow: string;
   provider: string;
   model: string;
@@ -124,18 +139,30 @@ interface PlanEngineMetadata {
   is_mock: boolean;
   prompt_version: string;
   schema_version: string;
-}
+};
 
-interface ParsedInputRefs {
+type ParsedInputRefs = {
   planInputs: PlanGenerationInputs;
   parentVersionId: string | null;
   mockScenario: PlanMockScenario | null;
-}
+};
 
 type PlanResultFrameV11 = Extract<NdjsonStreamFrameV11, { frame_type: "result" }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Adapts a validated JSON-serializable domain object for Drizzle's `jsonb().$type<Record<string, unknown>>()`
+ * column binding. Safety justification: callers only pass Zod-validated plain objects (no class instances,
+ * functions, or circular references), and `isRecord` verifies the runtime plain-object shape before returning.
+ */
+function toJsonObject(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error("Expected a plain JSON-serializable object for JSONB persistence");
+  }
+  return value;
 }
 
 /**
@@ -168,16 +195,16 @@ export function computePlanRetryDelaySeconds(
 }
 
 function extractPgSqlState(error: unknown): string | null {
-  if (typeof error !== "object" || error === null) {
+  if (!isRecord(error)) {
     return null;
   }
-  const direct = (error as { code?: unknown }).code;
+  const direct = error.code;
   if (typeof direct === "string" && direct.length === 5) {
     return direct;
   }
-  const cause = (error as { cause?: unknown }).cause;
-  if (typeof cause === "object" && cause !== null) {
-    const nested = (cause as { code?: unknown }).code;
+  const cause = error.cause;
+  if (isRecord(cause)) {
+    const nested = cause.code;
     if (typeof nested === "string" && nested.length === 5) {
       return nested;
     }
@@ -200,9 +227,9 @@ function isNetworkTransportError(error: unknown): boolean {
   ) {
     return true;
   }
-  const cause = (error as { cause?: unknown }).cause;
-  if (typeof cause === "object" && cause !== null) {
-    const code = (cause as { code?: unknown }).code;
+  const cause: unknown = error.cause;
+  if (isRecord(cause)) {
+    const code = cause.code;
     if (
       typeof code === "string" &&
       (code === "ECONNRESET" ||
@@ -222,6 +249,7 @@ function classifyThrownPlanError(error: unknown): {
   message: string;
   retryable: boolean;
   retryAfterSeconds: number | null;
+  warnings?: readonly AiRunWarning[];
 } {
   if (error instanceof AiEngineRequestError) {
     const retryable =
@@ -234,6 +262,15 @@ function classifyThrownPlanError(error: unknown): {
       message: error.message,
       retryable,
       retryAfterSeconds: error.retryAfterSeconds,
+    };
+  }
+  if (error instanceof Stage1SourceNotFoundError) {
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      retryAfterSeconds: null,
+      warnings: error.warnings,
     };
   }
   if (error instanceof AppError) {
@@ -326,29 +363,62 @@ function parsePlanInputRefs(rawInputRefs: Record<string, unknown>): ParsedInputR
   };
 }
 
+const structuredBaselineEntrySchema = z.object({
+  baselineRef: z.string().min(1),
+  baselineKind: z.enum(["module", "sequence", "seance", "objective", "competency", "criterion"]),
+  origin: chunkOriginSchema,
+  curriculumVersionId: z.uuid(),
+  entityId: z.uuid(),
+  isApprovedEvaluationCriterion: z.boolean().optional(),
+  officialText: z.string().nullable().optional(),
+  sourceReferences: z.array(z.record(z.string(), z.unknown())).optional(),
+});
+
+const checkpoint1SnapshotSchema = z.object({
+  subjectId: z.uuid(),
+  curriculumVersionId: z.uuid(),
+  sessionTemplateId: z.uuid(),
+  includeEnrichment: z.boolean(),
+  enrichmentAuthorization: z.object({
+    scopedAmendmentIds: z.array(z.uuid()),
+    compatibilityBindings: z.array(
+      z.object({
+        amendmentId: z.uuid(),
+        compatibilityId: z.uuid(),
+      }),
+    ),
+  }),
+  templateContext: z.object({
+    id: z.uuid(),
+    code: z.string().min(1),
+    title: z.string().min(1),
+    description: z.string().nullable(),
+    plannedMinutes: z.number().int().positive(),
+    deliveryType: sessionDeliveryTypeSchema,
+  }),
+  planningBaseline: templatePlanningBaselineSchema,
+  baselineRefs: z.object({
+    moduleBaselineRef: z.string().min(1),
+    sequenceBaselineRef: z.string().min(1),
+    seanceBaselineRef: z.string().min(1).nullable(),
+  }),
+  structuredBaselineEntries: z.array(structuredBaselineEntrySchema),
+  authoritativePdmPlannedMinutes: z.number().int().positive().nullable(),
+  pdmStructuredBaselineAvailable: z.boolean(),
+  retrievalBucketStatuses: retrievalBucketStatusesSchema,
+  manifestId: z.uuid(),
+  manifestGeneration: z.number().int().positive(),
+  embeddingIdentity: embeddingIdentitySchema,
+  warnings: z.array(aiRunWarningSchema),
+  retrievedChunks: z.array(formateurRetrievedChunkSchema),
+});
+
 function parseCheckpoint1Snapshot(state: unknown): PlanStage1ContextSnapshot | null {
-  if (!isRecord(state)) {
+  const parsed = checkpoint1SnapshotSchema.safeParse(state);
+  if (!parsed.success) {
     return null;
   }
-  if (
-    typeof state.subjectId !== "string" ||
-    typeof state.curriculumVersionId !== "string" ||
-    typeof state.sessionTemplateId !== "string" ||
-    typeof state.includeEnrichment !== "boolean" ||
-    !isRecord(state.enrichmentAuthorization) ||
-    !Array.isArray(state.enrichmentAuthorization.scopedAmendmentIds) ||
-    !Array.isArray(state.enrichmentAuthorization.compatibilityBindings) ||
-    !isRecord(state.templateContext) ||
-    !isRecord(state.planningBaseline) ||
-    !isRecord(state.baselineRefs) ||
-    !Array.isArray(state.structuredBaselineEntries) ||
-    !isRecord(state.retrievalBucketStatuses) ||
-    !Array.isArray(state.retrievedChunks) ||
-    !Array.isArray(state.warnings)
-  ) {
-    return null;
-  }
-  return state as unknown as PlanStage1ContextSnapshot;
+  return parsed.data;
 }
 
 function extractCp3Data(state: Record<string, unknown>): {
@@ -965,6 +1035,12 @@ type EnginePassOutcome =
       cp3Committed: boolean;
     }
   | {
+      kind: "secret_detected";
+      findings: readonly SecretScanFinding[];
+      metadata: PlanEngineMetadata | null;
+      warnings: AiRunWarning[];
+    }
+  | {
       kind: "deferred_or_lease_lost";
       outcome: ProcessJobOutcome;
     };
@@ -1042,6 +1118,30 @@ async function runEnginePlanPass(
       }
     } else if (frame.frame_type === "checkpoint") {
       if (frame.payload.checkpoint_key === "model_output_validated") {
+        // ADR-09 D3 §3.6: Scan validated model output for high-confidence secrets STRICTLY BEFORE
+        // committing immutable CP #3 (`ai_run_checkpoints`) so secrets never persist in any table.
+        const cp3SecretScan = scanForHighConfidenceSecrets(frame.payload.state, "planOutput");
+        if (cp3SecretScan.detected) {
+          params.abortController.abort(new Error("SECRET_DETECTED_IN_OUTPUT"));
+          return {
+            kind: "secret_detected",
+            findings: cp3SecretScan.findings,
+            metadata:
+              capturedEventMeta.provider !== undefined || capturedEventMeta.model !== undefined
+                ? {
+                    workflow: "pedagogical_plan_generation",
+                    provider: capturedEventMeta.provider ?? "unknown",
+                    model: capturedEventMeta.model ?? "unknown",
+                    runtime_version: null,
+                    is_mock: capturedEventMeta.is_mock === true,
+                    prompt_version: "pedagogical_plan_generation.v1",
+                    schema_version: "1.0",
+                  }
+                : null,
+            warnings: [],
+          };
+        }
+
         // Preserve Migration 0013 frozen path: state_json -> 'planOutput' -> 'source_references'
         const cp3State: Record<string, unknown> = {
           ...frame.payload.state,
@@ -1134,8 +1234,21 @@ async function runEnginePlanPass(
   };
   const warnings = mapEngineWarnings(finalResultFrame.payload.warnings);
 
-  // If the engine stream omitted a separate CP #3 checkpoint frame, commit CP #3 now before Stage 3/4/5.
+  // If the engine stream omitted a separate CP #3 checkpoint frame, scan BEFORE committing CP #3.
   if (!cp3Committed) {
+    const resultSecretScan = scanForHighConfidenceSecrets(
+      finalResultFrame.payload.data,
+      "planOutput",
+    );
+    if (resultSecretScan.detected) {
+      return {
+        kind: "secret_detected",
+        findings: resultSecretScan.findings,
+        metadata: meta,
+        warnings,
+      };
+    }
+
     await commitFencedCheckpoint(deps.db, {
       jobId: params.claimed.jobId,
       leaseToken: params.leaseToken,
@@ -1185,6 +1298,172 @@ async function runEnginePlanPass(
     warnings,
     resultStatus: finalResultFrame.payload.status,
   };
+}
+
+type LiveResumeAuthResult =
+  | { ok: true }
+  | {
+      ok: false;
+      errorCode: "CURRICULUM_NOT_APPROVED" | "STALE_AUTHORIZATION_CONTEXT";
+      errorMessage: string;
+    };
+
+/**
+ * Unconditional live authorization & enrichment recheck on BOTH CP #1 and CP #3 resume (ADR-05 §7).
+ * Uses `SELECT`-only queries permitted under `ipa_worker`; Stage 5 subsequently re-verifies under `FOR SHARE`.
+ */
+async function verifyLiveResumeAuthorization(
+  db: Db,
+  input: {
+    actorId: string;
+    subjectId: string;
+    curriculumVersionId: string;
+    cp1: PlanStage1ContextSnapshot;
+  },
+): Promise<LiveResumeAuthResult> {
+  const [subjRow] = await db
+    .select({ createdBy: subjects.createdBy })
+    .from(subjects)
+    .where(eq(subjects.id, input.subjectId))
+    .limit(1);
+  if (!subjRow || subjRow.createdBy !== input.actorId) {
+    return {
+      ok: false,
+      errorCode: "STALE_AUTHORIZATION_CONTEXT",
+      errorMessage: "La propriété de la matière ne correspond plus au demandeur de l'exécution.",
+    };
+  }
+
+  const [cvRow] = await db
+    .select({ status: curriculumVersions.status })
+    .from(curriculumVersions)
+    .where(
+      and(
+        eq(curriculumVersions.id, input.curriculumVersionId),
+        eq(curriculumVersions.subjectId, input.subjectId),
+      ),
+    )
+    .limit(1);
+  if (!cvRow || cvRow.status !== "approved") {
+    return {
+      ok: false,
+      errorCode: "CURRICULUM_NOT_APPROVED",
+      errorMessage: "La version de curriculum épinglée n'est plus approuvée ; reprise annulée.",
+    };
+  }
+
+  const allAmendmentIds = Array.from(
+    new Set([
+      ...input.cp1.enrichmentAuthorization.scopedAmendmentIds,
+      ...input.cp1.retrievedChunks
+        .map((c) => c.amendmentId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ]),
+  ).sort();
+
+  const compatIds = Array.from(
+    new Set(input.cp1.enrichmentAuthorization.compatibilityBindings.map((b) => b.compatibilityId)),
+  ).sort();
+
+  if (allAmendmentIds.length === 0 && compatIds.length === 0) {
+    return { ok: true };
+  }
+
+  const amendmentById = new Map<
+    string,
+    {
+      id: string;
+      subjectId: string;
+      pinnedCurriculumVersionId: string;
+      lifecycleStatus: string;
+      supersededById: string | null;
+    }
+  >();
+
+  if (allAmendmentIds.length > 0) {
+    const amendmentRows = await db
+      .select({
+        id: instructorAmendments.id,
+        subjectId: instructorAmendments.subjectId,
+        pinnedCurriculumVersionId: instructorAmendments.pinnedCurriculumVersionId,
+        lifecycleStatus: instructorAmendments.lifecycleStatus,
+        supersededById: instructorAmendments.supersededById,
+      })
+      .from(instructorAmendments)
+      .where(inArray(instructorAmendments.id, allAmendmentIds));
+
+    for (const row of amendmentRows) {
+      amendmentById.set(row.id, row);
+    }
+
+    for (const amendmentId of allAmendmentIds) {
+      const row = amendmentById.get(amendmentId);
+      if (
+        !row ||
+        row.subjectId !== input.subjectId ||
+        row.lifecycleStatus !== "approved" ||
+        row.supersededById !== null
+      ) {
+        return {
+          ok: false,
+          errorCode: "STALE_AUTHORIZATION_CONTEXT",
+          errorMessage:
+            "Un enrichissement Formateur autorisé à l'étape 1 n'est plus approuvé ou a été remplacé ; reprise annulée.",
+        };
+      }
+    }
+  }
+
+  const activeCompatByAmendmentId = new Set<string>();
+  if (compatIds.length > 0) {
+    const compatRows = await db
+      .select({
+        id: amendmentVersionCompatibilities.id,
+        subjectId: amendmentVersionCompatibilities.subjectId,
+        amendmentId: amendmentVersionCompatibilities.amendmentId,
+        curriculumVersionId: amendmentVersionCompatibilities.curriculumVersionId,
+        revokedAt: amendmentVersionCompatibilities.revokedAt,
+      })
+      .from(amendmentVersionCompatibilities)
+      .where(inArray(amendmentVersionCompatibilities.id, compatIds));
+
+    const compatById = new Map(compatRows.map((row) => [row.id, row] as const));
+    for (const compatId of compatIds) {
+      const row = compatById.get(compatId);
+      if (
+        !row ||
+        row.subjectId !== input.subjectId ||
+        row.curriculumVersionId !== input.curriculumVersionId ||
+        row.revokedAt !== null
+      ) {
+        return {
+          ok: false,
+          errorCode: "STALE_AUTHORIZATION_CONTEXT",
+          errorMessage:
+            "Une confirmation de compatibilité d'enrichissement a été révoquée ou invalidée ; reprise annulée.",
+        };
+      }
+      activeCompatByAmendmentId.add(row.amendmentId);
+    }
+  }
+
+  for (const amendmentId of allAmendmentIds) {
+    const row = amendmentById.get(amendmentId);
+    if (
+      row &&
+      row.pinnedCurriculumVersionId !== input.curriculumVersionId &&
+      !activeCompatByAmendmentId.has(amendmentId)
+    ) {
+      return {
+        ok: false,
+        errorCode: "STALE_AUTHORIZATION_CONTEXT",
+        errorMessage:
+          "Un enrichissement non épinglé ne dispose plus d'une compatibilité active pour cette version ; reprise annulée.",
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 function mapStage5CategoryBSqlState(sqlState: string): {
@@ -1365,48 +1644,24 @@ export async function executePedagogicalPlanJob(
       }
       cp1 = parsedCp1;
 
-      // When resuming from CP #1 without CP #3, re-verify live subject ownership & approved curriculum
-      // before invoking Python (ADR-05 §7) so stale runs fail closed without burning an LLM call.
-      if (cp3Row === null) {
-        const [subjRow] = await deps.db
-          .select({ createdBy: subjects.createdBy })
-          .from(subjects)
-          .where(eq(subjects.id, subjectId))
-          .limit(1);
-        if (!subjRow || subjRow.createdBy !== claimed.run.requestedBy) {
-          return await finalizePlanRunTerminalFailure(deps.db, {
-            claimed,
-            retryEpoch,
-            leaseToken,
-            errorCode: "STALE_AUTHORIZATION_CONTEXT",
-            errorMessage:
-              "La propriété de la matière ne correspond plus au demandeur de l'exécution.",
-            warnings: cp1.warnings,
-            parentVersionId,
-          });
-        }
-        const [cvRow] = await deps.db
-          .select({ status: curriculumVersions.status })
-          .from(curriculumVersions)
-          .where(
-            and(
-              eq(curriculumVersions.id, curriculumVersionId),
-              eq(curriculumVersions.subjectId, subjectId),
-            ),
-          )
-          .limit(1);
-        if (!cvRow || cvRow.status !== "approved") {
-          return await finalizePlanRunTerminalFailure(deps.db, {
-            claimed,
-            retryEpoch,
-            leaseToken,
-            errorCode: "CURRICULUM_NOT_APPROVED",
-            errorMessage:
-              "La version de curriculum épinglée n'est plus approuvée ; reprise annulée.",
-            warnings: cp1.warnings,
-            parentVersionId,
-          });
-        }
+      // ADR-05 §7: Unconditionally re-verify live subject ownership, approved curriculum, and live
+      // enrichment/compatibility authorization on BOTH CP #1 and CP #3 resume (before Stage 2 or 3/4).
+      const liveAuth = await verifyLiveResumeAuthorization(deps.db, {
+        actorId: claimed.run.requestedBy,
+        subjectId,
+        curriculumVersionId,
+        cp1,
+      });
+      if (!liveAuth.ok) {
+        return await finalizePlanRunTerminalFailure(deps.db, {
+          claimed,
+          retryEpoch,
+          leaseToken,
+          errorCode: liveAuth.errorCode,
+          errorMessage: liveAuth.errorMessage,
+          warnings: cp1.warnings,
+          parentVersionId,
+        });
       }
     } else {
       if (cp3Row !== null) {
@@ -1448,7 +1703,7 @@ export async function executePedagogicalPlanJob(
         checkpointKey: "context_snapshot_assembled",
         checkpointOrder: 1,
         frameSchemaVersion: "1.1",
-        stateJson: cp1 as unknown as Record<string, unknown>,
+        stateJson: toJsonObject(cp1),
       });
 
       if (hooks?.afterCheckpointCommitted) {
@@ -1535,6 +1790,26 @@ export async function executePedagogicalPlanJob(
 
       if (generatePass.kind === "deferred_or_lease_lost") {
         return generatePass.outcome;
+      }
+
+      if (generatePass.kind === "secret_detected") {
+        return await finalizePlanRunTerminalFailure(deps.db, {
+          claimed,
+          retryEpoch,
+          leaseToken,
+          errorCode: "PLAN_INTEGRITY_FAILED",
+          errorMessage:
+            "La sortie générée contient un motif de secret ou d'identifiant sensible et a été rejetée avant persistance.",
+          metadata: generatePass.metadata,
+          warnings: mergeRunWarnings(cp1.warnings, generatePass.warnings),
+          parentVersionId,
+          extraRunFailedPayload: {
+            secretCategories: Array.from(
+              new Set(generatePass.findings.map((f) => f.category)),
+            ).sort(),
+            secretFieldPaths: generatePass.findings.map((f) => f.fieldPath),
+          },
+        });
       }
 
       if (generatePass.kind === "succeeded") {
@@ -1709,6 +1984,26 @@ export async function executePedagogicalPlanJob(
 
           if (repairPass.kind === "deferred_or_lease_lost") {
             return repairPass.outcome;
+          }
+
+          if (repairPass.kind === "secret_detected") {
+            return await finalizePlanRunTerminalFailure(deps.db, {
+              claimed,
+              retryEpoch,
+              leaseToken,
+              errorCode: "PLAN_INTEGRITY_FAILED",
+              errorMessage:
+                "La sortie réparée contient un motif de secret ou d'identifiant sensible et a été rejetée avant persistance.",
+              metadata: repairPass.metadata,
+              warnings: mergeRunWarnings(cp1.warnings, repairPass.warnings),
+              parentVersionId,
+              extraRunFailedPayload: {
+                secretCategories: Array.from(
+                  new Set(repairPass.findings.map((f) => f.category)),
+                ).sort(),
+                secretFieldPaths: repairPass.findings.map((f) => f.fieldPath),
+              },
+            });
           }
 
           if (repairPass.kind === "failed_frame") {
@@ -1973,7 +2268,14 @@ export async function executePedagogicalPlanJob(
 
     const canonicalContent = validation.canonicalContent;
     const revisionId = randomUUID();
-    const validatedAt = new Date().toISOString();
+    // context/03-code-standards.md §9: database clock supplies stored timestamps, never app clock.
+    const [clockRow] = await deps.db.execute<{ now_iso: string }>(
+      sql`SELECT to_char(pg_catalog.clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now_iso`,
+    );
+    const validatedAt = clockRow?.now_iso;
+    if (!validatedAt) {
+      throw new Error("Failed to read database clock_timestamp() for validation report");
+    }
     const validationReport = buildPedagogicalPlanValidationReport({
       validation,
       postEditDrift: [],
@@ -2171,7 +2473,7 @@ export async function executePedagogicalPlanJob(
             outputKey: "raw_plan_output",
             outputType: "pedagogical_plan_output",
             schemaVersion: "1.0",
-            payloadJson: rawPlanOutput as Record<string, unknown>,
+            payloadJson: toJsonObject(rawPlanOutput),
           })
           .onConflictDoNothing();
 
@@ -2183,7 +2485,7 @@ export async function executePedagogicalPlanJob(
             outputKey: "canonical_plan_baseline",
             outputType: "pedagogical_plan_content",
             schemaVersion: "1.0",
-            payloadJson: canonicalContent as unknown as Record<string, unknown>,
+            payloadJson: toJsonObject(canonicalContent),
           })
           .onConflictDoNothing();
 
@@ -2484,6 +2786,7 @@ export async function executePedagogicalPlanJob(
       leaseToken,
       errorCode: classified.code,
       errorMessage: classified.message,
+      warnings: classified.warnings,
       parentVersionId,
     });
   } finally {
