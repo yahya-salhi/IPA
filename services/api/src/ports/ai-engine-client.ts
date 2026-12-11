@@ -1,7 +1,13 @@
 import type {
   AiProviderHealthStatus,
+  ChunkOrigin,
   EngineEmbedResponse,
   NdjsonStreamFrame,
+  NdjsonStreamFrameV11,
+  PlanMockScenario,
+  PlanRetrievalBucketStatus,
+  SessionDeliveryType,
+  SourceCategory,
 } from "@ipa/contracts";
 
 export interface EngineProviderHealthSnapshot {
@@ -49,17 +55,118 @@ export interface EngineExecuteWorkflowInput {
   } | null;
 }
 
+export interface EnginePlanTemplateContextInput {
+  code: string;
+  title: string;
+  description?: string | null;
+  planned_minutes: number;
+  delivery_type: SessionDeliveryType;
+}
+
+export interface EnginePlanBaselineObjectiveInput {
+  baseline_ref: string;
+  scope: "sequence" | "module";
+  official_text: string;
+}
+
+export interface EnginePlanBaselineCodeInput {
+  baseline_ref: string;
+  code: string;
+  description: string;
+}
+
+export interface EnginePlanStructuredBaselineInput {
+  module_code: string;
+  module_title: string;
+  module_baseline_ref: string;
+  sequence_code: string;
+  sequence_title: string;
+  sequence_baseline_ref: string;
+  seance_baseline_ref?: string | null;
+  seance_title?: string | null;
+  seance_planned_minutes?: number | null;
+  official_objectives: EnginePlanBaselineObjectiveInput[];
+  official_competencies: EnginePlanBaselineCodeInput[];
+  official_evaluation_criteria: EnginePlanBaselineCodeInput[];
+}
+
+export interface EnginePlanRetrievedChunkInput {
+  chunk_id: string;
+  origin: ChunkOrigin;
+  document_category?: SourceCategory | null;
+  document_version_id?: string | null;
+  amendment_id?: string | null;
+  location?: string | null;
+  content: string;
+}
+
+export interface EnginePlanRetrievalBucketStatusesInput {
+  pdm: PlanRetrievalBucketStatus;
+  guide_pedagogique: PlanRetrievalBucketStatus;
+  guide_evaluation: PlanRetrievalBucketStatus;
+  instructor_enrichment: PlanRetrievalBucketStatus;
+}
+
+export interface EnginePlanGenerationInputsWire {
+  target_learner_level?: string | null;
+  local_constraints?: string | null;
+  planning_notes?: string | null;
+  include_enrichment: boolean;
+}
+
+export interface EnginePlanRepairContextInput {
+  raw_output: string;
+  validation_error: string;
+}
+
+export type EnginePlanWorkflowMode = "generate" | "repair";
+
+export interface EnginePlanWorkflowInputBase {
+  run_id: string;
+  retry_epoch: number;
+  attempt_number: number;
+  workflow: "pedagogical_plan_generation";
+  subject_id: string;
+  curriculum_version_id: string;
+  session_template_id: string;
+  requested_by: string;
+  template_context: EnginePlanTemplateContextInput;
+  planning_baseline: EnginePlanStructuredBaselineInput;
+  retrieved_chunks: EnginePlanRetrievedChunkInput[];
+  retrieval_bucket_statuses: EnginePlanRetrievalBucketStatusesInput;
+  plan_inputs: EnginePlanGenerationInputsWire;
+  mock_scenario?: PlanMockScenario | null;
+}
+
+export type EnginePlanWorkflowInput =
+  | (EnginePlanWorkflowInputBase & {
+      mode: "generate";
+      repair_context?: null;
+    })
+  | (EnginePlanWorkflowInputBase & {
+      mode: "repair";
+      repair_context: EnginePlanRepairContextInput;
+    });
+
 export class AiEngineRequestError extends Error {
   readonly code: string;
   readonly status: number;
   readonly retryable: boolean;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(code: string, message: string, status: number, retryable: boolean) {
+  constructor(
+    code: string,
+    message: string,
+    status: number,
+    retryable: boolean,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "AiEngineRequestError";
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -73,4 +180,8 @@ export interface AiEngineClient {
     input: EngineExecuteWorkflowInput,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): AsyncIterable<NdjsonStreamFrame>;
+  executePlanWorkflow(
+    input: EnginePlanWorkflowInput,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): AsyncIterable<NdjsonStreamFrameV11>;
 }
