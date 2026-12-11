@@ -8,6 +8,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -110,8 +111,9 @@ for (const key of allowlist) {
 }
 
 const entry = mode === "api" ? "src/index.ts" : "src/worker.ts";
-const tsxBin = process.platform === "win32" ? "npx.cmd" : "npx";
-const child = spawn(tsxBin, ["tsx", "watch", entry], {
+const require = createRequire(import.meta.url);
+const tsxCli = require.resolve("tsx/cli");
+const child = spawn(process.execPath, [tsxCli, "watch", entry], {
   cwd: apiDir,
   env: childEnv,
   stdio: "inherit",
