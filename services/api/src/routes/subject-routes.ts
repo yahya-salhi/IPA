@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { z } from "zod";
 import {
   subjectCreateInputSchema,
@@ -24,10 +24,12 @@ const listQuerySchema = z.object({
 export function makeSubjectRouter(deps: AppDeps): Router {
   const router = Router();
 
-  // Authorization first (fixed middleware order): the role check runs before
-  // any resource lookup, so a 403 never reveals whether a subject exists.
+  // Authorization first (fixed middleware order): auth and role checks run
+  // before JSON parsing and any resource lookup, so a 401/403 rejects before
+  // untrusted payloads are parsed and never reveals whether a subject exists.
   router.use(requireAuth(deps.env));
   router.use(requireRole("formateur")); // apprenant access to subjects comes with ticket 16
+  router.use(express.json({ limit: "100kb" }));
 
   router.get("/", validate({ query: listQuerySchema }), async (req, res, next) => {
     try {

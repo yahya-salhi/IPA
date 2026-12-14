@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { z } from "zod";
 import {
   aiRunDetailSchema,
@@ -38,6 +38,7 @@ export function makeAiRouter(deps: AppDeps): Router {
 
   router.use(requireAuth(deps.env));
   router.use(requireRole("formateur"));
+  router.use(express.json({ limit: "100kb" }));
 
   router.get("/status", async (_req, res, next) => {
     try {

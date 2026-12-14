@@ -34,11 +34,11 @@ export function createApp(config: AppConfig): express.Express {
     app.set("trust proxy", 1);
   }
 
-  // Fixed middleware order (code-standards §5): security headers, cookies, body
-  // parsing, then request-id → logging; auth/authorization/validation live on routers.
+  // Fixed middleware order (code-standards §5, ADR-10 D1 §1.2, Slice 4 D4):
+  // security headers, cookies, request-id → logging run BEFORE all body parsers
+  // and routers; protected routers parse JSON only after requireAuth + requireRole.
   app.use(helmet());
   app.use(cookieParser());
-  app.use(express.json({ limit: "100kb" }));
   app.use(requestContext(deps.logger));
 
   app.use("/api/auth", makeAuthRouter(deps));
