@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import type {
   AiRunDetail,
   AiRunEventsResponse,
@@ -20,18 +20,20 @@ import {
   backgroundJobs,
   curriculumVersions,
   jobOutbox,
+  sessionTemplates,
   sourceDocumentVersions,
   sourceDocuments,
+  sourceIndexManifests,
   subjects,
 } from "../db/schema.js";
 import type { AppConfigEnv } from "../env.js";
-import { AppError, forbiddenError, validationError } from "../http/errors.js";
+import { AppError, conflictError, forbiddenError, validationError } from "../http/errors.js";
 import type { AiEngineClient } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
 import { assertAiAvailable } from "./ai-status-service.js";
 import { publishPendingOutboxBatch } from "./ai-worker-service.js";
 import { logAuditEvent } from "./audit-service.js";
-import { assertSubjectAccess } from "./subject-access.js";
+import { assertSessionTemplateAccess, assertSubjectAccess } from "./subject-access.js";
 
 export interface AiRunsServiceDeps {
   env: AppConfigEnv;
@@ -281,9 +283,14 @@ export async function retryAiRun(
   }
 
   // 2. Enforce two-layer Kill Switch before queueing manual retry.
-  await assertAiAvailable(deps);
+  const availability = await assertAiAvailable(deps);
 
   // 3. Serialize manual retry on FOR UPDATE; only failed runs may enter a new retry_epoch.
+  //    For pedagogical_plan_generation, extend lock prefix per ADR-07 §4.11:
+  //    ai_runs (FOR UPDATE) -> subjects (FOR SHARE) -> curriculum_versions (FOR SHARE)
+  //    -> session_templates (FOR UPDATE), verifying approved curriculum, index readiness,
+  //    mockScenario production guard, and single-active-run exclusivity while preserving
+  //    durable input_refs_json (including parentVersionId).
   const retried = await deps.db.transaction(async (tx) => {
     const lockedRows = await tx
       .select()
@@ -301,6 +308,108 @@ export async function retryAiRun(
         "Seule une exécution en échec peut être relancée manuellement.",
         [{ field: "status", message: run.status }],
       );
+    }
+
+    if (run.workflow === "pedagogical_plan_generation") {
+      if (!run.sessionTemplateId || !run.curriculumVersionId) {
+        throw new AppError(
+          500,
+          "INTERNAL_ERROR",
+          "Exécution de plan pédagogique incohérente : modèle de séance ou version de curriculum manquant.",
+        );
+      }
+
+      const rawMockScenario = run.inputRefsJson.mockScenario;
+      if (
+        rawMockScenario !== undefined &&
+        rawMockScenario !== null &&
+        (deps.env.NODE_ENV === "production" || !availability.isMockProvider)
+      ) {
+        throw validationError([
+          {
+            field: "mockScenario",
+            message:
+              "Le paramètre mockScenario est réservé au fournisseur simulé hors production.",
+          },
+        ]);
+      }
+
+      const lockedSubjectRows = await tx
+        .select({ id: subjects.id, createdBy: subjects.createdBy })
+        .from(subjects)
+        .where(eq(subjects.id, run.subjectId))
+        .for("share");
+      const lockedSubject = lockedSubjectRows[0];
+      if (!lockedSubject || lockedSubject.createdBy !== input.actorId) {
+        throw forbiddenError();
+      }
+
+      const lockedCvRows = await tx
+        .select({ id: curriculumVersions.id, status: curriculumVersions.status })
+        .from(curriculumVersions)
+        .where(eq(curriculumVersions.id, run.curriculumVersionId))
+        .for("share");
+      const lockedCv = lockedCvRows[0];
+      if (!lockedCv || lockedCv.status !== "approved") {
+        throw new AppError(
+          409,
+          "CURRICULUM_NOT_APPROVED",
+          "Impossible de relancer la génération : la version de curriculum épinglée n'est plus approuvée.",
+        );
+      }
+
+      const lockedTemplateRows = await tx
+        .select({
+          id: sessionTemplates.id,
+          subjectId: sessionTemplates.subjectId,
+          curriculumVersionId: sessionTemplates.curriculumVersionId,
+        })
+        .from(sessionTemplates)
+        .where(eq(sessionTemplates.id, run.sessionTemplateId))
+        .for("update");
+      const lockedTemplate = lockedTemplateRows[0];
+      if (
+        !lockedTemplate ||
+        lockedTemplate.subjectId !== run.subjectId ||
+        lockedTemplate.curriculumVersionId !== run.curriculumVersionId
+      ) {
+        throw forbiddenError();
+      }
+
+      const manifestRows = await tx
+        .select({
+          status: sourceIndexManifests.status,
+          activeGeneration: sourceIndexManifests.activeGeneration,
+        })
+        .from(sourceIndexManifests)
+        .where(eq(sourceIndexManifests.subjectId, run.subjectId))
+        .limit(1);
+      const manifest = manifestRows[0];
+      if (!manifest || manifest.status !== "indexed" || manifest.activeGeneration <= 0) {
+        throw new AppError(
+          409,
+          "SOURCE_INDEX_NOT_READY",
+          "L'index de recherche documentaire de la matière n'est pas prêt. Lancez une réindexation avant de relancer la génération.",
+        );
+      }
+
+      const activePlanRuns = await tx
+        .select({ id: aiRuns.id })
+        .from(aiRuns)
+        .where(
+          and(
+            eq(aiRuns.sessionTemplateId, run.sessionTemplateId),
+            eq(aiRuns.workflow, "pedagogical_plan_generation"),
+            inArray(aiRuns.status, ["queued", "running"]),
+            ne(aiRuns.id, run.id),
+          ),
+        )
+        .limit(1);
+      if (activePlanRuns[0]) {
+        throw conflictError(
+          "Une génération de plan pédagogique est déjà en cours pour ce modèle de séance.",
+        );
+      }
     }
 
     const nextEpoch = run.retryEpoch + 1;
@@ -369,6 +478,15 @@ export async function retryAiRun(
       },
     });
 
+    const parentVersionId =
+      run.workflow === "pedagogical_plan_generation" &&
+      typeof run.inputRefsJson === "object" &&
+      run.inputRefsJson !== null &&
+      "parentVersionId" in run.inputRefsJson &&
+      typeof run.inputRefsJson.parentVersionId === "string"
+        ? run.inputRefsJson.parentVersionId
+        : null;
+
     await logAuditEvent(tx, {
       actorId: input.actorId,
       action: "ai_run_lifecycle",
@@ -378,6 +496,15 @@ export async function retryAiRun(
         lifecycle: "manual_retry_queued",
         workflow: run.workflow,
         subjectId: run.subjectId,
+        ...(run.workflow === "pedagogical_plan_generation"
+          ? {
+              curriculumVersionId: run.curriculumVersionId,
+              sessionTemplateId: run.sessionTemplateId,
+              parentVersionId,
+            }
+          : run.sessionTemplateId
+            ? { sessionTemplateId: run.sessionTemplateId }
+            : {}),
         previousEpoch: run.retryEpoch,
         retryEpoch: nextEpoch,
       },
@@ -409,6 +536,10 @@ export async function listAiRuns(
   actorId: string,
   query: AiRunListQuery,
 ): Promise<AiRunListResponse> {
+  if (query.sessionTemplateId) {
+    await assertSessionTemplateAccess(db, actorId, query.sessionTemplateId);
+  }
+
   const conditions = [eq(subjects.createdBy, actorId)];
   if (query.status) {
     conditions.push(eq(aiRuns.status, query.status));
@@ -418,6 +549,9 @@ export async function listAiRuns(
   }
   if (query.subjectId) {
     conditions.push(eq(aiRuns.subjectId, query.subjectId));
+  }
+  if (query.sessionTemplateId) {
+    conditions.push(eq(aiRuns.sessionTemplateId, query.sessionTemplateId));
   }
 
   const whereClause = and(...conditions);
@@ -465,6 +599,7 @@ export async function listAiRuns(
     subjectCode,
     subjectName,
     curriculumVersionId: run.curriculumVersionId,
+    sessionTemplateId: run.sessionTemplateId,
     requestedBy: run.requestedBy,
     status: run.status,
     retryEpoch: run.retryEpoch,
@@ -598,6 +733,7 @@ export async function getAiRunDetail(
     subjectCode,
     subjectName,
     curriculumVersionId: run.curriculumVersionId,
+    sessionTemplateId: run.sessionTemplateId,
     requestedBy: run.requestedBy,
     status: run.status,
     retryEpoch: run.retryEpoch,

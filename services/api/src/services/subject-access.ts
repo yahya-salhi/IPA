@@ -6,6 +6,10 @@ import {
   curriculumReReviewFlags,
   curriculumVersions,
   instructorAmendments,
+  modules,
+  sequences,
+  sessionTemplateVersions,
+  sessionTemplates,
   sourceDocuments,
   subjects,
 } from "../db/schema.js";
@@ -188,4 +192,112 @@ export async function assertReReviewFlagAccess(
   const row = rows[0];
   if (!row || row.createdBy !== actorId) throw forbiddenError();
   return { subjectId: row.subjectId };
+}
+
+export async function assertSequenceAccess(
+  db: DbExecutor,
+  actorId: string,
+  sequenceId: string,
+): Promise<{
+  subjectId: string;
+  curriculumVersionId: string;
+  curriculumVersionStatus: string;
+  moduleId: string;
+  sequenceId: string;
+}> {
+  const rows = await db
+    .select({
+      subjectId: curriculumVersions.subjectId,
+      curriculumVersionId: curriculumVersions.id,
+      curriculumVersionStatus: curriculumVersions.status,
+      moduleId: modules.id,
+      sequenceId: sequences.id,
+      createdBy: subjects.createdBy,
+    })
+    .from(sequences)
+    .innerJoin(modules, eq(sequences.moduleId, modules.id))
+    .innerJoin(curriculumVersions, eq(modules.curriculumVersionId, curriculumVersions.id))
+    .innerJoin(subjects, eq(curriculumVersions.subjectId, subjects.id))
+    .where(eq(sequences.id, sequenceId));
+  const row = rows[0];
+  if (!row || row.createdBy !== actorId) throw forbiddenError();
+  return {
+    subjectId: row.subjectId,
+    curriculumVersionId: row.curriculumVersionId,
+    curriculumVersionStatus: row.curriculumVersionStatus,
+    moduleId: row.moduleId,
+    sequenceId: row.sequenceId,
+  };
+}
+
+export async function assertSessionTemplateAccess(
+  db: DbExecutor,
+  actorId: string,
+  sessionTemplateId: string,
+): Promise<{
+  subjectId: string;
+  curriculumVersionId: string;
+  sequenceId: string;
+  sourceSeanceId: string | null;
+  sessionTemplateId: string;
+}> {
+  const rows = await db
+    .select({
+      subjectId: sessionTemplates.subjectId,
+      curriculumVersionId: sessionTemplates.curriculumVersionId,
+      sequenceId: sessionTemplates.sequenceId,
+      sourceSeanceId: sessionTemplates.sourceSeanceId,
+      sessionTemplateId: sessionTemplates.id,
+      createdBy: subjects.createdBy,
+    })
+    .from(sessionTemplates)
+    .innerJoin(subjects, eq(sessionTemplates.subjectId, subjects.id))
+    .where(eq(sessionTemplates.id, sessionTemplateId));
+  const row = rows[0];
+  if (!row || row.createdBy !== actorId) throw forbiddenError();
+  return {
+    subjectId: row.subjectId,
+    curriculumVersionId: row.curriculumVersionId,
+    sequenceId: row.sequenceId,
+    sourceSeanceId: row.sourceSeanceId,
+    sessionTemplateId: row.sessionTemplateId,
+  };
+}
+
+export async function assertSessionTemplateVersionAccess(
+  db: DbExecutor,
+  actorId: string,
+  sessionTemplateId: string,
+  versionId: string,
+): Promise<{
+  subjectId: string;
+  curriculumVersionId: string;
+  sessionTemplateId: string;
+  versionId: string;
+}> {
+  const rows = await db
+    .select({
+      subjectId: sessionTemplates.subjectId,
+      curriculumVersionId: sessionTemplates.curriculumVersionId,
+      sessionTemplateId: sessionTemplateVersions.sessionTemplateId,
+      versionId: sessionTemplateVersions.id,
+      createdBy: subjects.createdBy,
+    })
+    .from(sessionTemplateVersions)
+    .innerJoin(
+      sessionTemplates,
+      eq(sessionTemplateVersions.sessionTemplateId, sessionTemplates.id),
+    )
+    .innerJoin(subjects, eq(sessionTemplates.subjectId, subjects.id))
+    .where(eq(sessionTemplateVersions.id, versionId));
+  const row = rows[0];
+  if (!row || row.createdBy !== actorId || row.sessionTemplateId !== sessionTemplateId) {
+    throw forbiddenError();
+  }
+  return {
+    subjectId: row.subjectId,
+    curriculumVersionId: row.curriculumVersionId,
+    sessionTemplateId: row.sessionTemplateId,
+    versionId: row.versionId,
+  };
 }

@@ -55,6 +55,7 @@ let sourceId: string;
 const capturedLogs: CapturedLogLine[] = [];
 
 const dummyRunId = randomUUID();
+const dummySessionId = randomUUID();
 const dummyVersionId = randomUUID();
 const dummyIssueId = randomUUID();
 const dummyFlagId = randomUUID();
@@ -179,6 +180,39 @@ function getProtectedMutationTargets(): MutationTarget[] {
       method: "post",
       url: `/api/curriculum/amendments/${dummyAmendmentId}/compatibility/${dummyCompatibilityId}/revoke`,
     },
+    // /api/session-templates (Ticket 08 — Slice 4B.4: all 11 mutation routes)
+    { method: "post", url: "/api/session-templates" },
+    { method: "patch", url: `/api/session-templates/${dummySessionId}` },
+    { method: "post", url: `/api/session-templates/${dummySessionId}/versions` },
+    {
+      method: "patch",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}`,
+    },
+    {
+      method: "post",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/clone`,
+    },
+    {
+      method: "post",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/submit-review`,
+    },
+    {
+      method: "post",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/revalidate`,
+    },
+    {
+      method: "post",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/approve`,
+    },
+    {
+      method: "post",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/reject`,
+    },
+    {
+      method: "post",
+      url: `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/archive`,
+    },
+    { method: "post", url: `/api/session-templates/${dummySessionId}/generate-plan` },
     // /api/curriculum binary upload/replace routes with forged JSON content-type
     {
       method: "post",
@@ -196,6 +230,7 @@ function getOversizedJsonTargets(): string[] {
     "/api/subjects",
     "/api/ai/runs",
     `/api/curriculum/subjects/${subjectId}/amendments`,
+    "/api/session-templates",
   ];
 }
 
@@ -252,6 +287,29 @@ describe("Slice 4B.1 (D4) — requestContext before parsers & auth-before-JSON i
         .set("Content-Type", "application/json")
         .send(MALFORMED_JSON);
       expect(response.status, `GET ${url} should stay parser-free`).toBe(200);
+    }
+
+    // /api/session-templates GET routes (all 5) also mount no JSON parser; forged JSON never yields 400.
+    const listTemplates = await request(app)
+      .get("/api/session-templates")
+      .set("Cookie", formateurCookie)
+      .set("Content-Type", "application/json")
+      .send(MALFORMED_JSON);
+    expect(listTemplates.status, "GET /api/session-templates should stay parser-free").toBe(200);
+
+    for (const url of [
+      `/api/session-templates/${dummySessionId}`,
+      `/api/session-templates/${dummySessionId}/versions`,
+      `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}`,
+      `/api/session-templates/${dummySessionId}/versions/${dummyVersionId}/history`,
+    ]) {
+      const response = await request(app)
+        .get(url)
+        .set("Cookie", formateurCookie)
+        .set("Content-Type", "application/json")
+        .send(MALFORMED_JSON);
+      // Anti-enumeration 403 proves the request bypassed JSON parsing and reached the handler.
+      expect(response.status, `GET ${url} should stay parser-free (not 400)`).toBe(403);
     }
   });
 
@@ -313,6 +371,7 @@ describe("Slice 4B.1 (D4) — requestContext before parsers & auth-before-JSON i
     const malformedTargets: MutationTarget[] = [
       { method: "post", url: "/api/subjects" },
       { method: "post", url: "/api/ai/runs" },
+      { method: "post", url: "/api/session-templates" },
       { method: "post", url: `/api/curriculum/subjects/${subjectId}/extract` },
       { method: "patch", url: `/api/curriculum/versions/${dummyVersionId}/corrections` },
       { method: "post", url: `/api/curriculum/subjects/${subjectId}/amendments` },

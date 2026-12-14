@@ -224,7 +224,9 @@ interface LoadedTemplateHierarchy {
   } | null;
 }
 
-interface LoadedPlanningBaselineBundle {
+export type LoadedPlanningBaselineDb = Pick<Db, "select">;
+
+export type LoadedPlanningBaselineBundle = {
   hierarchy: LoadedTemplateHierarchy;
   planningBaseline: TemplatePlanningBaseline;
   baselineRefs: PlanBaselineRefsSnapshot;
@@ -232,7 +234,7 @@ interface LoadedPlanningBaselineBundle {
   hasTraceableModuleAndSequenceProvenance: boolean;
   authoritativePdmPlannedMinutes: number | null;
   structuralScopeKeys: Set<string>;
-}
+};
 
 type ActiveBucketKey =
   | "pdm"
@@ -350,7 +352,7 @@ function dedupeProvenanceReferences(
 }
 
 async function loadTemplateHierarchy(
-  db: Db,
+  db: LoadedPlanningBaselineDb,
   sessionTemplateId: string,
 ): Promise<LoadedTemplateHierarchy | null> {
   const rows = await db
@@ -534,7 +536,7 @@ function locateProposalSequenceIndex(
 }
 
 async function loadPlanningBaselineBundle(
-  db: Db,
+  db: LoadedPlanningBaselineDb,
   hierarchy: LoadedTemplateHierarchy,
 ): Promise<LoadedPlanningBaselineBundle> {
   const cvId = hierarchy.curriculumVersion.id;
@@ -1081,6 +1083,22 @@ function toFormateurRetrievedChunk(
 }
 
 /**
+ * Loads the complete single-sourced official planning baseline bundle (including
+ * `planningBaseline`, `structuredBaselineEntries`, and `authoritativePdmPlannedMinutes`)
+ * for a `session_template`, callable inside either a read connection or an active DB transaction.
+ */
+export async function loadTemplatePlanningBaselineBundle(
+  db: LoadedPlanningBaselineDb,
+  input: BuildTemplatePlanningBaselineInput,
+): Promise<LoadedPlanningBaselineBundle> {
+  const hierarchy = await loadTemplateHierarchy(db, input.sessionTemplateId);
+  if (!hierarchy) {
+    throw forbiddenError();
+  }
+  return loadPlanningBaselineBundle(db, hierarchy);
+}
+
+/**
  * Single-sourced canonical official-only server baseline projection (ADR-10 Decision 4 C1).
  *
  * Shared identically by Stage 1 Checkpoint #1 (`assemblePlanStage1Context`, Slice 4A)
@@ -1091,14 +1109,10 @@ function toFormateurRetrievedChunk(
  * Contains ZERO `instructor_amendments` or `instructor_defined` enrichment data.
  */
 export async function buildTemplatePlanningBaseline(
-  db: Db,
+  db: LoadedPlanningBaselineDb,
   input: BuildTemplatePlanningBaselineInput,
 ): Promise<TemplatePlanningBaseline> {
-  const hierarchy = await loadTemplateHierarchy(db, input.sessionTemplateId);
-  if (!hierarchy) {
-    throw forbiddenError();
-  }
-  const bundle = await loadPlanningBaselineBundle(db, hierarchy);
+  const bundle = await loadTemplatePlanningBaselineBundle(db, input);
   return bundle.planningBaseline;
 }
 
