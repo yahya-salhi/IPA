@@ -1,10 +1,12 @@
 import {
   LAYER_B_ACKNOWLEDGEABLE_WARNING_CODES,
+  type CurriculumVersionStatus,
   type LayerBAcknowledgeableWarningCode,
   type PedagogicalPlanValidationReport,
   type PlanActivityPhase,
   type PlanAssessmentMethod,
   type PlanAuditEvent,
+  type PlanCitationTargetSection,
   type PlanCreationMode,
   type PlanObjectiveClassification,
   type PlanResourceCategory,
@@ -17,6 +19,8 @@ import {
   type SessionTemplateVersionStatus,
   type SessionTemplateVersionSummary,
   type SourceCategory,
+  type SourceIndexStatus,
+  type VerifiedBaselineCitationProjection,
 } from "@ipa/contracts";
 
 /**
@@ -373,6 +377,43 @@ export const PLAN_AUDIT_ACTION_LABELS: Record<PlanAuditEvent["action"], string> 
   plan_approval_rejected: "Approbation refusée (garde serveur)",
   plan_rejected: "Version rejetée",
   plan_archived: "Version archivée",
+};
+
+export const CURRICULUM_VERSION_STATUS_LABELS: Record<CurriculumVersionStatus, string> = {
+  draft: "Brouillon",
+  approved: "Approuvée",
+  superseded: "Remplacée",
+};
+
+export const SOURCE_INDEX_STATUS_LABELS: Record<SourceIndexStatus, string> = {
+  pending: "En attente d'indexation",
+  indexing: "Indexation en cours",
+  indexed: "Indexé",
+  failed: "Échec d'indexation",
+  reembed_required: "Réindexation requise",
+};
+
+export const CITATION_TARGET_SECTION_LABELS: Record<PlanCitationTargetSection, string> = {
+  objectives: "Objectifs",
+  competencies: "Compétences",
+  methods: "Méthodes",
+  activities: "Activités",
+  resources: "Ressources",
+  safety: "Sécurité",
+  assessment: "Évaluation",
+  general: "Général",
+};
+
+export const BASELINE_KIND_LABELS: Record<
+  VerifiedBaselineCitationProjection["baselineKind"],
+  string
+> = {
+  module: "Module",
+  sequence: "Séquence",
+  seance: "Séance",
+  objective: "Objectif",
+  competency: "Compétence",
+  criterion: "Critère",
 };
 
 export function getVersionStatusBadgeMeta(version: {

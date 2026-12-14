@@ -17,6 +17,11 @@ const SessionPlannerPage = lazy(() =>
     default: mod.SessionPlannerPage,
   })),
 );
+const SessionPlanStudioPage = lazy(() =>
+  import("./features/sessions/SessionPlanStudioPage").then((mod) => ({
+    default: mod.SessionPlanStudioPage,
+  })),
+);
 
 /**
  * Route guards derive access from server-side session claims only (spec §13.1):
@@ -80,6 +85,20 @@ export const router = createBrowserRouter([
             }
           >
             <SessionPlannerPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: "sessions/:sessionId",
+        element: (
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-border bg-surface p-8 text-center text-sm text-text-secondary">
+                Chargement du Studio de plan pédagogique…
+              </div>
+            }
+          >
+            <SessionPlanStudioPage />
           </Suspense>
         ),
       },

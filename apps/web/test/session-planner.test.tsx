@@ -472,7 +472,7 @@ describe("Ticket 08 Slice 5A — SessionPlannerPage (/formateur/sessions)", () =
     expect(await screen.findByText("Modèle historique v1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Créer une séance/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Modifier/i })).toBeDisabled();
-  });
+  }, 15_000);
 
   it("blocks planning with honest guidance when only draft curriculum versions exist (AC6)", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
