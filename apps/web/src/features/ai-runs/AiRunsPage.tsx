@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, Bot, CheckCircle2, Clock, Settings } from "lucide-react";
-import type { AiRunStatus } from "@ipa/contracts";
+import type { AiRunStatus, AiRunWorkflow } from "@ipa/contracts";
 import { fetchAiRuns, fetchAiStatus } from "./ai-runs-api";
 import { aiRunsKeys } from "./ai-runs-keys";
 import { AiRunDetailDrawer } from "./AiRunDetailDrawer";
@@ -24,6 +24,12 @@ const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
   { id: "failed", label: "Échecs" },
   { id: "succeeded", label: "Réussies" },
 ];
+
+const WORKFLOW_LABELS: Record<AiRunWorkflow, string> = {
+  source_grounding_check: "Diagnostic d'ancrage documentaire",
+  source_index_rebuild: "Indexation des sources documentaires",
+  pedagogical_plan_generation: "Génération de plan pédagogique",
+};
 
 const PAGE_SIZE = 20;
 
@@ -264,12 +270,23 @@ export function AiRunsPage() {
                     }`}
                   >
                     <td className="px-4 py-3">
-                      <p className="font-mono text-xs font-medium text-text-primary">
+                      <p className="text-xs font-medium text-text-primary">
+                        {WORKFLOW_LABELS[run.workflow]}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-text-muted">
                         {run.workflow}
                       </p>
                       <p className="mt-0.5 text-xs text-text-secondary">
                         {run.subjectCode ? `${run.subjectCode} — ${run.subjectName ?? ""}` : run.subjectId}
                       </p>
+                      {run.sessionTemplateId ? (
+                        <Link
+                          to={`/formateur/sessions/${run.sessionTemplateId}`}
+                          className="mt-1 inline-flex items-center text-xs font-medium text-primary-cobalt hover:underline"
+                        >
+                          Ouvrir la séance →
+                        </Link>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3">
                       <AiRunStatusBadge status={run.status} />
