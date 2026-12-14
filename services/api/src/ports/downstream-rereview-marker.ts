@@ -1,7 +1,12 @@
-import { and, eq, isNull } from "drizzle-orm";
-import type { CurriculumVersionDiff, ReReviewTargetType } from "@ipa/contracts";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import type { CurriculumVersionDiff } from "@ipa/contracts";
 import type { Db } from "../db/client.js";
-import { amendmentVersionCompatibilities, instructorAmendments } from "../db/schema.js";
+import {
+  amendmentVersionCompatibilities,
+  instructorAmendments,
+  sequences,
+  sessionTemplates,
+} from "../db/schema.js";
 import { findDirectlyImpactedStructuralKeys } from "../domain/amendment-rules.js";
 
 export type ApiTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -17,21 +22,40 @@ export interface CurriculumTransitionContext {
   diff: CurriculumVersionDiff;
 }
 
-export interface ReReviewFlagDraft {
-  targetType: ReReviewTargetType;
-  targetId: string | null;
+type ReReviewFlagDraftBase = {
   targetKey: string;
   changeSummary: string;
   diffDetails: Record<string, unknown>;
-}
+};
+
+/**
+ * Discriminated union matching Migration 0013 `re_review_flags_target_id_shape`:
+ * callers cannot emit conflicting `targetId` and `sessionTemplateId` values.
+ */
+export type ReReviewFlagDraft =
+  | (ReReviewFlagDraftBase & {
+      targetType: "module" | "sequence" | "seance";
+      targetId: null;
+      sessionTemplateId?: null;
+    })
+  | (ReReviewFlagDraftBase & {
+      targetType: "amendment";
+      targetId: string;
+      sessionTemplateId?: null;
+    })
+  | (ReReviewFlagDraftBase & {
+      targetType: "session_template";
+      targetId: null;
+      sessionTemplateId: string;
+    });
 
 /**
  * Typed port invoked inside approveCurriculumVersion's locked DB transaction whenever
  * a new official curriculum version supersedes a previously approved version.
  *
- * Ticket 05 ships only the real markers for entities that exist today (structural
- * modules/sequences/séances and instructor_amendments). Tickets 08–12 register
- * their own real markers (session_templates, artifacts) once those domain models exist.
+ * Ships the real markers for implemented entities: structural modules/sequences/séances
+ * and instructor_amendments (Ticket 05) plus session_templates (Ticket 08). Tickets 09–12
+ * register their own artifact markers once those domain models exist.
  */
 export interface DownstreamReReviewMarker {
   readonly name: string;
@@ -172,6 +196,66 @@ export const amendmentCompatibilityMarker: DownstreamReReviewMarker = {
   },
 };
 
+/**
+ * Real Ticket 08 marker (ADR-07 §4.10): flags every session template pinned to the
+ * superseded curriculum version (`ctx.fromVersionId`) for future-session re-review while
+ * keeping every template's original historical `curriculum_version_id` pin untouched.
+ */
+export const sessionTemplateReReviewMarker: DownstreamReReviewMarker = {
+  name: "session_templates",
+  async collectFlags(
+    tx: ApiTransaction,
+    ctx: CurriculumTransitionContext,
+  ): Promise<ReReviewFlagDraft[]> {
+    const pinnedTemplates = await tx
+      .select({
+        id: sessionTemplates.id,
+        curriculumVersionId: sessionTemplates.curriculumVersionId,
+        sequenceId: sessionTemplates.sequenceId,
+        code: sessionTemplates.code,
+        title: sessionTemplates.title,
+        plannedMinutes: sessionTemplates.plannedMinutes,
+        deliveryType: sessionTemplates.deliveryType,
+        sequenceCode: sequences.code,
+        sequenceTitle: sequences.title,
+      })
+      .from(sessionTemplates)
+      .innerJoin(sequences, eq(sessionTemplates.sequenceId, sequences.id))
+      .where(
+        and(
+          eq(sessionTemplates.subjectId, ctx.subjectId),
+          eq(sessionTemplates.curriculumVersionId, ctx.fromVersionId),
+        ),
+      )
+      .orderBy(asc(sessionTemplates.code), asc(sessionTemplates.id));
+
+    return pinnedTemplates.map((template) => ({
+      targetType: "session_template",
+      targetId: null,
+      sessionTemplateId: template.id,
+      targetKey: `session_template:${template.id}`,
+      changeSummary: `Modèle de séance « ${template.code} — ${template.title} » épinglé à v${ctx.fromVersionNumber} : révision requise suite à l'approbation de v${ctx.toVersionNumber}.`,
+      diffDetails: {
+        sessionTemplateId: template.id,
+        templateCode: template.code,
+        templateTitle: template.title,
+        sequenceId: template.sequenceId,
+        sequenceCode: template.sequenceCode,
+        sequenceTitle: template.sequenceTitle,
+        pinnedCurriculumVersionId: template.curriculumVersionId,
+        pinnedCurriculumVersionNumber: ctx.fromVersionNumber,
+        plannedMinutes: template.plannedMinutes,
+        deliveryType: template.deliveryType,
+        trigger: "version_progression",
+      },
+    }));
+  },
+};
+
 export function createDefaultReReviewMarkers(): readonly DownstreamReReviewMarker[] {
-  return [structuralFutureSessionMarker, amendmentCompatibilityMarker];
+  return [
+    structuralFutureSessionMarker,
+    amendmentCompatibilityMarker,
+    sessionTemplateReReviewMarker,
+  ];
 }

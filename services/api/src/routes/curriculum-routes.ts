@@ -66,7 +66,7 @@ import {
   listSourceDocuments,
   recordCurriculumCorrection,
   resolveCurriculumIssue,
-  resolveStructuralReReviewFlag,
+  resolveReReviewFlag,
   type CurriculumVersionSummary,
   type ExtractedDocumentVersionUpdate,
 } from "../services/curriculum-service.js";
@@ -612,9 +612,9 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
     validate({ params: flagParamsSchema, body: resolveReReviewFlagRequestSchema }),
     async (req, res, next) => {
       try {
-        const { flagId } = req.validated?.params as { flagId: string };
-        const { resolutionNote } = req.validated?.body as { resolutionNote: string };
-        const flag = await resolveStructuralReReviewFlag(deps.db, {
+        const { flagId } = flagParamsSchema.parse(req.validated?.params);
+        const { resolutionNote } = resolveReReviewFlagRequestSchema.parse(req.validated?.body);
+        const flag = await resolveReReviewFlag(deps.db, {
           flagId,
           actorId: requireSession(req).sub,
           resolutionNote,
