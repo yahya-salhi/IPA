@@ -17,6 +17,7 @@ import {
   curriculumApprovalResponseSchema,
   curriculumCompareResponseSchema,
   curriculumCorrectionSchema,
+  curriculumVersionHierarchyResponseSchema,
   curriculumVersionListResponseSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
@@ -47,6 +48,7 @@ import {
   submitAmendmentForReview,
   updateAmendmentDraft,
 } from "../services/amendment-service.js";
+import { getCurriculumVersionHierarchy } from "../services/curriculum-hierarchy-service.js";
 import {
   approveCurriculumVersion,
   compareCurriculumVersions,
@@ -355,6 +357,24 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
             appliedCorrections,
           }),
         );
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/versions/:versionId/hierarchy",
+    validate({ params: versionParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { versionId } = versionParamsSchema.parse(req.validated?.params);
+        const hierarchy = await getCurriculumVersionHierarchy(
+          deps.db,
+          requireSession(req).sub,
+          versionId,
+        );
+        res.status(200).json(curriculumVersionHierarchyResponseSchema.parse(hierarchy));
       } catch (error) {
         next(error);
       }
