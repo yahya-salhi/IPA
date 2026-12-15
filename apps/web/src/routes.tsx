@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
 import { ApiError } from "./api/api-client";
 import { fetchSession } from "./features/auth/use-session";
@@ -10,6 +11,17 @@ import { SubjectFormPage } from "./features/subjects/SubjectFormPage";
 import { SubjectListPage } from "./features/subjects/SubjectListPage";
 import { FormateurLayout } from "./layout/FormateurLayout";
 import { StubPage } from "./layout/StubPage";
+
+const SessionPlannerPage = lazy(() =>
+  import("./features/sessions/SessionPlannerPage").then((mod) => ({
+    default: mod.SessionPlannerPage,
+  })),
+);
+const SessionPlanStudioPage = lazy(() =>
+  import("./features/sessions/SessionPlanStudioPage").then((mod) => ({
+    default: mod.SessionPlanStudioPage,
+  })),
+);
 
 /**
  * Route guards derive access from server-side session claims only (spec §13.1):
@@ -65,10 +77,29 @@ export const router = createBrowserRouter([
       {
         path: "sessions",
         element: (
-          <StubPage
-            title="Planificateur de Séances"
-            description="Modèles de séances par séquence, avec leur statut de version et de pack."
-          />
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-border bg-surface p-8 text-center text-sm text-text-secondary">
+                Chargement du Planificateur de Séances…
+              </div>
+            }
+          >
+            <SessionPlannerPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: "sessions/:sessionId",
+        element: (
+          <Suspense
+            fallback={
+              <div className="rounded-lg border border-border bg-surface p-8 text-center text-sm text-text-secondary">
+                Chargement du Studio de plan pédagogique…
+              </div>
+            }
+          >
+            <SessionPlanStudioPage />
+          </Suspense>
         ),
       },
       {

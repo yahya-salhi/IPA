@@ -4,13 +4,17 @@ import type {
   ChunkOrigin,
   CitationRejectionReason,
   ClaimGroundingMode,
+  NdjsonPlanSourceCitation,
   NdjsonSourceCitation,
+  PlanCitationClaimType,
+  PlanCitationTargetSection,
   RejectedAiCitation,
   SourceCategory,
 } from "@ipa/contracts";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
 export interface AuthorizedSourceMetadata {
   documentId: string;
@@ -527,6 +531,505 @@ export function verifyRetrievedChunkCitations(input: {
   return {
     evidenceStatus,
     verified,
+    rejected,
+    warnings,
+  };
+}
+
+export type StructuredBaselineKind =
+  | "module"
+  | "sequence"
+  | "seance"
+  | "objective"
+  | "competency"
+  | "criterion";
+
+const VALID_BASELINE_KINDS = new Set<StructuredBaselineKind>([
+  "module",
+  "sequence",
+  "seance",
+  "objective",
+  "competency",
+  "criterion",
+]);
+
+const OFFICIAL_REQUIREMENT_BASELINE_KINDS = new Set<StructuredBaselineKind>([
+  "module",
+  "sequence",
+  "seance",
+  "objective",
+  "competency",
+]);
+
+const OFFICIAL_LAYER_CLAIM_TYPES = new Set<PlanCitationClaimType>([
+  "official_requirement",
+  "pedagogical_guidance",
+  "evaluation_guidance",
+]);
+
+export interface StructuredBaselineEntryForVerification {
+  baselineRef: string;
+  baselineKind: StructuredBaselineKind;
+  origin: ChunkOrigin;
+  curriculumVersionId: string;
+  entityId: string;
+  /** Required to be true for `baseline:criterion:*` to qualify under `evaluation_guidance` (ADR-06 D2 §2.1). */
+  isApprovedEvaluationCriterion?: boolean;
+  officialText?: string | null;
+  sourceReferences?: readonly Record<string, unknown>[];
+}
+
+export interface ResolvedChunkCitation {
+  citationId: string;
+  refKind: "retrieved_chunk";
+  /** Dedupe key matching `uniqueChunkSourcesToPersist` (C2 Conflict 1 `citationId -> aiRunSourceId` preservation). */
+  sourceDedupeKey: string;
+  chunkId: string;
+  origin: ChunkOrigin;
+  documentCategory: SourceCategory | null;
+  documentVersionId: string | null;
+  amendmentId: string | null;
+  location: string;
+  pageNumber: number | null;
+  section: string | null;
+  chunkContentSha256: string;
+  claimType: PlanCitationClaimType;
+  targetSection: PlanCitationTargetSection;
+  claim: string;
+}
+
+export interface ResolvedBaselineCitation {
+  citationId: string;
+  refKind: "structured_baseline";
+  baselineRef: string;
+  baselineKind: StructuredBaselineKind;
+  origin: ChunkOrigin;
+  curriculumVersionId: string;
+  entityId: string;
+  sourceReferences: readonly Record<string, unknown>[];
+  claimType: PlanCitationClaimType;
+  targetSection: PlanCitationTargetSection;
+  claim: string;
+}
+
+export interface UniqueChunkSourceToPersist extends VerifiedChunkCitationToPersist {
+  sourceDedupeKey: string;
+}
+
+export interface Stage3PlanCitationVerificationResult {
+  citationCoverage: "cited" | "none";
+  verifiedChunkCitations: ResolvedChunkCitation[];
+  verifiedBaselineCitations: ResolvedBaselineCitation[];
+  /** Deduplicated rows for `ai_run_sources`; joined back to `verifiedChunkCitations` via `sourceDedupeKey`. */
+  uniqueChunkSourcesToPersist: UniqueChunkSourceToPersist[];
+  rejected: RejectedAiCitation[];
+  warnings: AiRunWarning[];
+}
+
+function rejectPlanCitation(
+  citation: NdjsonPlanSourceCitation,
+  retryEpoch: number,
+  reason: CitationRejectionReason,
+  detail: string,
+  documentVersionId = "",
+): RejectedAiCitation {
+  return {
+    retryEpoch,
+    documentVersionId,
+    chunkId: citation.chunk_id ?? null,
+    pageNumber: null,
+    section: citation.baseline_ref ?? null,
+    claim: citation.claim,
+    reason,
+    detail,
+  };
+}
+
+/**
+ * Ticket 08 Stage 3 role-typed citation & provenance verifier (ADR-06 Decisions 1 & 2, C2 Conflict 1).
+ *
+ * Strictly verifies identity, scope, provenance metadata, and 1-to-1 documentary-role alignment ONLY —
+ * never claims semantic entailment and never uses `target_section` as a Stage 3 rejection gate.
+ *
+ * Exact deterministic verification order (ADR-06 D2 §2.2):
+ * 1. Resolve against Checkpoint #1 (`INSUFFICIENT_EVIDENCE_SOURCE_NOT_FOUND` / `CHUNK_NOT_IN_RETRIEVED_SET` / `BASELINE_REF_NOT_FOUND`)
+ * 2-3. Resolve authoritative server provenance (`origin`, `documentCategory`, `amendmentId`, `baselineKind`)
+ * 4. Official-origin authority check FIRST (`OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN` takes precedence over role mismatch)
+ * 5. Exact 1-to-1 documentary-role compatibility matrix (`DOCUMENT_CATEGORY_ROLE_MISMATCH`)
+ * 6. Scope, provenance consistency, and claim/location validation (`OUT_OF_SUBJECT_SCOPE`, `OUT_OF_AUTHORIZED_VERSION_SCOPE`, `CHUNK_PROVENANCE_MISMATCH`, `INVALID_LOCATION_REFERENCE`)
+ * 7. Accept and preserve every `citationId -> sourceDedupeKey` mapping (zero lost citations on duplicate claims)
+ */
+export function verifyPedagogicalPlanCitations(input: {
+  retryEpoch: number;
+  subjectId: string;
+  curriculumVersionId: string;
+  retrievedChunks: ReadonlyMap<string, RetrievedChunkForVerification>;
+  scopedAmendmentIds?: ReadonlySet<string>;
+  structuredBaseline: ReadonlyMap<string, StructuredBaselineEntryForVerification>;
+  proposedCitations: readonly NdjsonPlanSourceCitation[];
+}): Stage3PlanCitationVerificationResult {
+  const verifiedChunkCitations: ResolvedChunkCitation[] = [];
+  const verifiedBaselineCitations: ResolvedBaselineCitation[] = [];
+  const uniqueChunkSourcesToPersist: UniqueChunkSourceToPersist[] = [];
+  const seenSourceDedupeKeys = new Set<string>();
+  const rejected: RejectedAiCitation[] = [];
+  const warnings: AiRunWarning[] = [];
+
+  // ADR-06 Decision 1: empty source_references is a traceability deficiency, NOT a Stage 3 integrity failure.
+  if (input.proposedCitations.length === 0) {
+    warnings.push({
+      code: "NO_MODEL_CITATIONS_PROVIDED",
+      message:
+        "Aucune citation explicite fournie par le modèle malgré le contexte curriculaire autorisé. Révision Formateur requise.",
+      requiresInstructorReview: true,
+    });
+    return {
+      citationCoverage: "none",
+      verifiedChunkCitations,
+      verifiedBaselineCitations,
+      uniqueChunkSourcesToPersist,
+      rejected,
+      warnings,
+    };
+  }
+
+  for (const citation of input.proposedCitations) {
+    const normalizedClaim = normalizeClaim(citation.claim);
+
+    if (citation.ref_kind === "retrieved_chunk") {
+      // Step 1: Resolve against Checkpoint #1 retrieved chunk snapshot
+      if (input.retrievedChunks.size === 0) {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "INSUFFICIENT_EVIDENCE_SOURCE_NOT_FOUND",
+            "Aucun fragment source n'a été récupéré dans le point de contrôle #1 pour vérifier une citation de fragment.",
+          ),
+        );
+        continue;
+      }
+
+      const normalizedChunkId = citation.chunk_id?.trim() ?? "";
+      const chunk = UUID_REGEX.test(normalizedChunkId)
+        ? input.retrievedChunks.get(normalizedChunkId)
+        : undefined;
+
+      if (!chunk) {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "CHUNK_NOT_IN_RETRIEVED_SET",
+            "Le fragment cité ne figure pas dans le contexte récupéré figé au point de contrôle #1.",
+          ),
+        );
+        continue;
+      }
+
+      // Steps 2-3: Authoritative origin must be valid
+      if (chunk.origin !== "official" && chunk.origin !== "instructor_defined") {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "CHUNK_PROVENANCE_MISMATCH",
+            "Les métadonnées d'origine du fragment récupéré sont absentes ou corrompues.",
+            chunk.documentVersionId ?? "",
+          ),
+        );
+        continue;
+      }
+
+      // Step 4: Official-origin authority check (takes precedence over DOCUMENT_CATEGORY_ROLE_MISMATCH)
+      if (OFFICIAL_LAYER_CLAIM_TYPES.has(citation.claim_type) && chunk.origin !== "official") {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN",
+            `Une affirmation de type « ${citation.claim_type} » exige une source officielle ; un enrichissement Formateur ne peut jamais fonder une exigence ou directive officielle.`,
+            chunk.documentVersionId ?? "",
+          ),
+        );
+        continue;
+      }
+
+      // Step 5: Exact 1-to-1 documentary-role compatibility matrix (ADR-06 D2 §2.1)
+      let roleCompatible = false;
+      switch (citation.claim_type) {
+        case "official_requirement":
+          roleCompatible = chunk.origin === "official" && chunk.documentCategory === "pdm";
+          break;
+        case "pedagogical_guidance":
+          roleCompatible =
+            chunk.origin === "official" && chunk.documentCategory === "guide_pedagogique";
+          break;
+        case "evaluation_guidance":
+          roleCompatible =
+            chunk.origin === "official" && chunk.documentCategory === "guide_evaluation";
+          break;
+        case "instructor_enrichment":
+          roleCompatible =
+            chunk.origin === "instructor_defined" &&
+            chunk.documentCategory === null &&
+            chunk.amendmentId !== null;
+          break;
+      }
+
+      if (!roleCompatible) {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "DOCUMENT_CATEGORY_ROLE_MISMATCH",
+            `Le rôle documentaire de la source (${chunk.origin}/${chunk.documentCategory ?? "null"}) est incompatible avec le type d'affirmation « ${citation.claim_type} ».`,
+            chunk.documentVersionId ?? "",
+          ),
+        );
+        continue;
+      }
+
+      // Step 6: Scope, provenance consistency, and claim/location checks
+      if (chunk.subjectId !== input.subjectId) {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "OUT_OF_SUBJECT_SCOPE",
+            "Le fragment cité appartient à une autre matière (hors périmètre autorisé).",
+            chunk.documentVersionId ?? "",
+          ),
+        );
+        continue;
+      }
+
+      const officialXorInvalid =
+        chunk.origin === "official" &&
+        (chunk.documentVersionId === null || chunk.amendmentId !== null);
+      const enrichmentXorInvalid =
+        chunk.origin === "instructor_defined" &&
+        (chunk.documentVersionId !== null || chunk.amendmentId === null);
+      const enrichmentOutOfScope =
+        chunk.origin === "instructor_defined" &&
+        input.scopedAmendmentIds !== undefined &&
+        (chunk.amendmentId === null || !input.scopedAmendmentIds.has(chunk.amendmentId));
+      const invalidHash = !SHA256_HEX_REGEX.test(chunk.contentSha256);
+
+      if (officialXorInvalid || enrichmentXorInvalid || enrichmentOutOfScope || invalidHash) {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "CHUNK_PROVENANCE_MISMATCH",
+            "La provenance serveur du fragment (référence document/amendement, périmètre d'amendement ou empreinte SHA-256) est incohérente.",
+            chunk.documentVersionId ?? "",
+          ),
+        );
+        continue;
+      }
+
+      if (!chunk.location.trim() || !normalizedClaim) {
+        rejected.push(
+          rejectPlanCitation(
+            citation,
+            input.retryEpoch,
+            "INVALID_LOCATION_REFERENCE",
+            "Le repère de localisation du fragment ou l'affirmation citée est vide.",
+            chunk.documentVersionId ?? "",
+          ),
+        );
+        continue;
+      }
+
+      // Step 7: Accept and preserve citationId -> sourceDedupeKey mapping (C2 Conflict 1)
+      const claimHash = sha256(normalizedClaim.toLowerCase());
+      const locationKey = normalizeLocation(chunk.location);
+      const sourceDedupeKey = `${chunk.chunkId}|${locationKey}|${claimHash}`;
+
+      if (!seenSourceDedupeKeys.has(sourceDedupeKey)) {
+        seenSourceDedupeKeys.add(sourceDedupeKey);
+        uniqueChunkSourcesToPersist.push({
+          sourceDedupeKey,
+          documentVersionId: chunk.documentVersionId,
+          amendmentId: chunk.amendmentId,
+          chunkId: chunk.chunkId,
+          chunkKey: chunk.chunkId,
+          origin: chunk.origin,
+          documentCategory: chunk.documentCategory,
+          pageNumber: chunk.pageNumber,
+          section: chunk.section,
+          location: chunk.location,
+          locationKey,
+          chunkContentSha256: chunk.contentSha256,
+          claim: normalizedClaim,
+          claimHash,
+          verificationScope: "retrieved_chunk_membership",
+        });
+      }
+
+      verifiedChunkCitations.push({
+        citationId: citation.citation_id,
+        refKind: "retrieved_chunk",
+        sourceDedupeKey,
+        chunkId: chunk.chunkId,
+        origin: chunk.origin,
+        documentCategory: chunk.documentCategory,
+        documentVersionId: chunk.documentVersionId,
+        amendmentId: chunk.amendmentId,
+        location: chunk.location,
+        pageNumber: chunk.pageNumber,
+        section: chunk.section,
+        chunkContentSha256: chunk.contentSha256,
+        claimType: citation.claim_type,
+        targetSection: citation.target_section,
+        claim: normalizedClaim,
+      });
+      continue;
+    }
+
+    // ref_kind === "structured_baseline"
+    // Step 1: Resolve baseline_ref against Checkpoint #1 structured baseline map
+    const normalizedRef = citation.baseline_ref?.trim() ?? "";
+    const baselineEntry = normalizedRef ? input.structuredBaseline.get(normalizedRef) : undefined;
+
+    if (!baselineEntry) {
+      rejected.push(
+        rejectPlanCitation(
+          citation,
+          input.retryEpoch,
+          "BASELINE_REF_NOT_FOUND",
+          `La référence structurée « ${normalizedRef} » est absente du référentiel figé au point de contrôle #1.`,
+        ),
+      );
+      continue;
+    }
+
+    // Steps 2-3: Authoritative baseline metadata presence check
+    if (
+      !VALID_BASELINE_KINDS.has(baselineEntry.baselineKind) ||
+      (baselineEntry.origin !== "official" && baselineEntry.origin !== "instructor_defined") ||
+      !baselineEntry.entityId.trim() ||
+      !baselineEntry.curriculumVersionId.trim()
+    ) {
+      rejected.push(
+        rejectPlanCitation(
+          citation,
+          input.retryEpoch,
+          "CHUNK_PROVENANCE_MISMATCH",
+          "Les métadonnées serveur de la référence structurée sont incomplètes ou corrompues.",
+        ),
+      );
+      continue;
+    }
+
+    // Step 4: Official-origin authority check FIRST (ADR-06 D2 §2.2)
+    if (OFFICIAL_LAYER_CLAIM_TYPES.has(citation.claim_type) && baselineEntry.origin !== "official") {
+      rejected.push(
+        rejectPlanCitation(
+          citation,
+          input.retryEpoch,
+          "OFFICIAL_CLAIM_REQUIRES_OFFICIAL_ORIGIN",
+          `Une affirmation de type « ${citation.claim_type} » ne peut pas s'appuyer sur une référence structurée d'origine non officielle.`,
+        ),
+      );
+      continue;
+    }
+
+    // Step 5: Exact 1-to-1 documentary-role compatibility matrix for structured_baseline
+    let baselineRoleCompatible = false;
+    if (citation.claim_type === "official_requirement") {
+      baselineRoleCompatible =
+        baselineEntry.origin === "official" &&
+        OFFICIAL_REQUIREMENT_BASELINE_KINDS.has(baselineEntry.baselineKind);
+    } else if (citation.claim_type === "evaluation_guidance") {
+      // ADR-06 D2 §2.1 & §2.3: all 4 conditions required for baseline:criterion:*
+      if (baselineEntry.baselineKind === "criterion" && baselineEntry.origin === "official") {
+        if (baselineEntry.curriculumVersionId !== input.curriculumVersionId) {
+          rejected.push(
+            rejectPlanCitation(
+              citation,
+              input.retryEpoch,
+              "OUT_OF_AUTHORIZED_VERSION_SCOPE",
+              "Le critère d'évaluation référencé n'appartient pas à la version de curriculum approuvée épinglée.",
+            ),
+          );
+          continue;
+        }
+        baselineRoleCompatible = baselineEntry.isApprovedEvaluationCriterion === true;
+      }
+    }
+    // pedagogical_guidance & instructor_enrichment permit ZERO structured_baseline refs.
+
+    if (!baselineRoleCompatible) {
+      rejected.push(
+        rejectPlanCitation(
+          citation,
+          input.retryEpoch,
+          "DOCUMENT_CATEGORY_ROLE_MISMATCH",
+          `La référence structurée de type « ${baselineEntry.baselineKind} » (${baselineEntry.origin}) est incompatible avec le rôle « ${citation.claim_type} ».`,
+        ),
+      );
+      continue;
+    }
+
+    // Step 6: Curriculum version scope & claim validity
+    if (baselineEntry.curriculumVersionId !== input.curriculumVersionId) {
+      rejected.push(
+        rejectPlanCitation(
+          citation,
+          input.retryEpoch,
+          "OUT_OF_AUTHORIZED_VERSION_SCOPE",
+          "La référence structurée n'appartient pas à la version de curriculum approuvée de cette séance.",
+        ),
+      );
+      continue;
+    }
+
+    if (!normalizedClaim) {
+      rejected.push(
+        rejectPlanCitation(
+          citation,
+          input.retryEpoch,
+          "INVALID_LOCATION_REFERENCE",
+          "L'affirmation associée à la référence structurée est vide.",
+        ),
+      );
+      continue;
+    }
+
+    // Step 7: Accept
+    verifiedBaselineCitations.push({
+      citationId: citation.citation_id,
+      refKind: "structured_baseline",
+      baselineRef: baselineEntry.baselineRef,
+      baselineKind: baselineEntry.baselineKind,
+      origin: baselineEntry.origin,
+      curriculumVersionId: baselineEntry.curriculumVersionId,
+      entityId: baselineEntry.entityId,
+      sourceReferences: baselineEntry.sourceReferences ?? [],
+      claimType: citation.claim_type,
+      targetSection: citation.target_section,
+      claim: normalizedClaim,
+    });
+  }
+
+  if (rejected.length > 0) {
+    warnings.push({
+      code: "UNVERIFIED_SOURCE_REFERENCE_REJECTED",
+      message: `${rejected.length} citation(s) proposée(s) pour le plan pédagogique ont été rejetées (identité, périmètre ou rôle documentaire).`,
+      requiresInstructorReview: true,
+    });
+  }
+
+  const citationCoverage =
+    verifiedChunkCitations.length > 0 || verifiedBaselineCitations.length > 0 ? "cited" : "none";
+
+  return {
+    citationCoverage,
+    verifiedChunkCitations,
+    verifiedBaselineCitations,
+    uniqueChunkSourcesToPersist,
     rejected,
     warnings,
   };

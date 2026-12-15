@@ -29,7 +29,7 @@ import {
   describeEmbeddingMismatch,
   embeddingIdentitiesEqual,
 } from "../domain/embedding-identity.js";
-import type { ApiEnv } from "../env.js";
+import type { WorkerConfigEnv } from "../env.js";
 import { AppError } from "../http/errors.js";
 import { AiEngineRequestError, type AiEngineClient } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
@@ -56,7 +56,7 @@ import { resolveStorageRoot } from "./storage-paths.js";
 import { assertSubjectAccess } from "./subject-access.js";
 
 export interface SourceIndexingServiceDeps {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   logger: Logger;
   parser: SourceParser;
@@ -122,7 +122,7 @@ export function extractManifestEmbeddingIdentity(
 }
 
 export async function probeActiveEmbeddingIdentity(deps: {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   aiEngineClient: AiEngineClient;
 }): Promise<EmbeddingIdentity | null> {

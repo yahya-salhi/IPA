@@ -219,6 +219,50 @@ class MockProvider:
         call_key = str(hints.get("run_id") or "default")
         is_repair = bool(hints.get("is_repair", False))
 
+        if output_model.__name__ == "PedagogicalPlanOutput":
+            if scenario in ("repairable_then_valid", "repairable_then_invalid") and not is_repair:
+                count = self._repair_attempts.get(call_key, 0)
+                self._repair_attempts[call_key] = count + 1
+                raw = '{"schema_version": "1.0", "title": "Plan pédagogique incomplet"}'
+                raise StructuredOutputValidationError(
+                    raw_output=raw,
+                    validation_error=(
+                        "Missing required fields for PedagogicalPlanOutput v1.0: "
+                        "description, learner_level, delivery_type, learning_objectives, "
+                        "competency_codes, pedagogical_methods, activities, assessment_approach"
+                    ),
+                )
+            if scenario == "repairable_then_invalid" and is_repair:
+                raw = '{"schema_version": "1.0", "invalid_after_repair": true}'
+                raise StructuredOutputValidationError(
+                    raw_output=raw,
+                    validation_error=(
+                        "Persistent schema mismatch after bounded repair attempt "
+                        "in deterministic mock scenario"
+                    ),
+                )
+
+            fixture = self._structured_fixtures.get(output_model.__name__)
+            if fixture is not None:
+                raw_fixture = fixture.model_dump_json()
+                try:
+                    return output_model.model_validate_json(raw_fixture)
+                except ValidationError as exc:
+                    raise StructuredOutputValidationError(
+                        raw_output=raw_fixture,
+                        validation_error=str(exc),
+                    ) from exc
+
+            plan_payload = self._build_pedagogical_plan_payload(scenario, hints)
+            raw_plan_json = json.dumps(plan_payload, ensure_ascii=False)
+            try:
+                return output_model.model_validate_json(raw_plan_json)
+            except ValidationError as exc:
+                raise StructuredOutputValidationError(
+                    raw_output=raw_plan_json,
+                    validation_error=str(exc),
+                ) from exc
+
         if scenario == "malformed_then_repaired" and not is_repair:
             count = self._repair_attempts.get(call_key, 0)
             self._repair_attempts[call_key] = count + 1
@@ -419,4 +463,460 @@ class MockProvider:
                 f"{len(sources)} version(s) de document source fournie(s) dans le contexte autorisé."
             ],
             "source_references": refs,
+        }
+
+    def _build_pedagogical_plan_payload(
+        self,
+        scenario: str,
+        hints: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Builds deterministic PedagogicalPlanOutput v1.0 payloads for all 9 PLAN_MOCK_SCENARIOS."""
+        template_ctx: dict[str, Any] = dict(hints.get("template_context") or {})
+        baseline: dict[str, Any] = dict(hints.get("planning_baseline") or {})
+        chunks: list[dict[str, Any]] = list(hints.get("retrieved_chunks") or [])
+        plan_inputs: dict[str, Any] = dict(hints.get("plan_inputs") or {})
+
+        title = str(template_ctx.get("title") or "Séance de planification pédagogique")
+        if len(title.strip()) < 3:
+            title = "Séance de planification pédagogique"
+        delivery_type = str(template_ctx.get("delivery_type") or "mixed")
+        if delivery_type not in ("theoretical", "practical", "mixed"):
+            delivery_type = "mixed"
+        planned_minutes_raw = template_ctx.get("planned_minutes")
+        planned_minutes = (
+            int(planned_minutes_raw)
+            if isinstance(planned_minutes_raw, int) and not isinstance(planned_minutes_raw, bool)
+            and 1 <= planned_minutes_raw <= 600
+            else 90
+        )
+
+        learner_level = str(
+            plan_inputs.get("target_learner_level") or "Technicien spécialisé — Niveau 1"
+        ).strip()
+        if len(learner_level) < 2:
+            learner_level = "Technicien spécialisé — Niveau 1"
+
+        official_objectives: list[dict[str, Any]] = list(baseline.get("official_objectives") or [])
+        official_competencies: list[dict[str, Any]] = list(
+            baseline.get("official_competencies") or []
+        )
+        official_criteria: list[dict[str, Any]] = list(
+            baseline.get("official_evaluation_criteria") or []
+        )
+
+        competency_codes = [
+            str(item["code"]).strip()
+            for item in official_competencies
+            if isinstance(item, dict) and str(item.get("code") or "").strip()
+        ][:3] or ["COMP-01"]
+        criteria_codes = [
+            str(item["code"]).strip()
+            for item in official_criteria
+            if isinstance(item, dict) and str(item.get("code") or "").strip()
+        ][:3]
+
+        pdm_chunk = next(
+            (
+                c
+                for c in chunks
+                if c.get("origin") == "official" and c.get("document_category") == "pdm"
+            ),
+            None,
+        )
+        guide_ped_chunk = next(
+            (
+                c
+                for c in chunks
+                if c.get("origin") == "official"
+                and c.get("document_category") == "guide_pedagogique"
+            ),
+            None,
+        )
+        guide_eval_chunk = next(
+            (
+                c
+                for c in chunks
+                if c.get("origin") == "official"
+                and c.get("document_category") == "guide_evaluation"
+            ),
+            None,
+        )
+        enrichment_chunk = next(
+            (c for c in chunks if c.get("origin") == "instructor_defined"),
+            None,
+        )
+
+        first_baseline_obj = official_objectives[0] if official_objectives else None
+        first_baseline_obj_ref = (
+            str(first_baseline_obj["baseline_ref"]).strip()
+            if isinstance(first_baseline_obj, dict)
+            and str(first_baseline_obj.get("baseline_ref") or "").strip()
+            else None
+        )
+        first_baseline_obj_text = (
+            str(first_baseline_obj["official_text"]).strip()
+            if isinstance(first_baseline_obj, dict)
+            and len(str(first_baseline_obj.get("official_text") or "").strip()) >= 5
+            else None
+        )
+        module_baseline_ref = str(
+            baseline.get("module_baseline_ref") or "baseline:module:mock-default"
+        ).strip()
+
+        # Build default valid citations grounded strictly in the provided snapshot
+        valid_citations: list[dict[str, Any]] = []
+        primary_obj_citation_ids: list[str] = []
+        primary_obj_statement = (
+            first_baseline_obj_text
+            or "Appliquer les exigences officielles du module lors des activités pratiques encadrées."
+        )
+        primary_obj_classification = "officially_derived"
+
+        if first_baseline_obj_ref is not None and first_baseline_obj_text is not None:
+            valid_citations.append(
+                {
+                    "citation_id": "cit-1",
+                    "ref_kind": "structured_baseline",
+                    "chunk_id": None,
+                    "baseline_ref": first_baseline_obj_ref,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Objectif officiel repris du référentiel structuré approuvé.",
+                }
+            )
+            primary_obj_citation_ids.append("cit-1")
+            primary_obj_classification = "official_requirement"
+        elif pdm_chunk is not None:
+            valid_citations.append(
+                {
+                    "citation_id": "cit-1",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(pdm_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Exigence officielle ancrée dans le Programme d'études (PDM).",
+                }
+            )
+            primary_obj_citation_ids.append("cit-1")
+        else:
+            valid_citations.append(
+                {
+                    "citation_id": "cit-1",
+                    "ref_kind": "structured_baseline",
+                    "chunk_id": None,
+                    "baseline_ref": module_baseline_ref,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Ancrage officiel sur le module approuvé du référentiel.",
+                }
+            )
+            primary_obj_citation_ids.append("cit-1")
+
+        if pdm_chunk is not None and first_baseline_obj_ref is not None:
+            valid_citations.append(
+                {
+                    "citation_id": "cit-2",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(pdm_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "official_requirement",
+                    "target_section": "competencies",
+                    "claim": "Compétences officielles confirmées par le fragment PDM récupéré.",
+                }
+            )
+
+        if guide_ped_chunk is not None:
+            valid_citations.append(
+                {
+                    "citation_id": f"cit-{len(valid_citations) + 1}",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(guide_ped_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "pedagogical_guidance",
+                    "target_section": "methods",
+                    "claim": "Orientation méthodologique issue du guide pédagogique officiel.",
+                }
+            )
+
+        if guide_eval_chunk is not None:
+            valid_citations.append(
+                {
+                    "citation_id": f"cit-{len(valid_citations) + 1}",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(guide_eval_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "evaluation_guidance",
+                    "target_section": "assessment",
+                    "claim": "Modalité d'évaluation appuyée sur le guide d'évaluation officiel.",
+                }
+            )
+
+        # Activity duration allocation summing exactly to planned_minutes (or intentionally mismatched)
+        target_total_minutes = planned_minutes
+        if scenario == "duration_mismatch":
+            target_total_minutes = (
+                planned_minutes + 15 if planned_minutes <= 585 else max(1, planned_minutes - 15)
+            )
+
+        activities: list[dict[str, Any]]
+        if target_total_minutes == 1:
+            activities = [
+                {
+                    "order": 1,
+                    "title": "Activité synthétique d'application",
+                    "phase": "guided_practice",
+                    "duration_minutes": 1,
+                    "description": (
+                        "Mise en application concise centrée sur l'objectif prioritaire de la séance."
+                    ),
+                    "method_id": "m-1",
+                    "instructor_role": "Encadre l'exercice et vérifie la compréhension immédiate.",
+                    "learner_activity": "Réalise la tâche ciblée et formule sa réponse.",
+                    "competency_codes": competency_codes[:1],
+                    "resource_ids": ["r-1"],
+                }
+            ]
+        else:
+            intro_minutes = max(1, min(15, target_total_minutes // 4))
+            remaining = target_total_minutes - intro_minutes
+            if remaining >= 2:
+                practice_minutes = max(1, (remaining * 2) // 3)
+                assessment_minutes = remaining - practice_minutes
+                activities = [
+                    {
+                        "order": 1,
+                        "title": "Mise en situation et rappel des prérequis",
+                        "phase": "introduction",
+                        "duration_minutes": intro_minutes,
+                        "description": (
+                            "Présentation des objectifs de la séance, du contexte atelier "
+                            "et des consignes de sécurité applicables."
+                        ),
+                        "method_id": "m-1",
+                        "instructor_role": "Présente les objectifs et vérifie les acquis préalables.",
+                        "learner_activity": "Identifie les exigences de la tâche et pose ses questions.",
+                        "competency_codes": competency_codes[:1],
+                        "resource_ids": ["r-1"],
+                    },
+                    {
+                        "order": 2,
+                        "title": "Mise en pratique guidée sur poste de travail",
+                        "phase": "guided_practice",
+                        "duration_minutes": practice_minutes,
+                        "description": (
+                            "Réalisation progressive des opérations techniques attendues avec "
+                            "accompagnement et rétroaction corrective du formateur."
+                        ),
+                        "method_id": "m-2",
+                        "instructor_role": "Démontre les gestes professionnels et accompagne chaque poste.",
+                        "learner_activity": "Exécute les étapes pratiques en respectant les procédures.",
+                        "competency_codes": competency_codes,
+                        "resource_ids": ["r-1", "r-2"],
+                    },
+                    {
+                        "order": 3,
+                        "title": "Vérification formative et synthèse de séance",
+                        "phase": "assessment",
+                        "duration_minutes": assessment_minutes,
+                        "description": (
+                            "Contrôle des critères observables et bilan structuré des points "
+                            "à consolider pour la séance suivante."
+                        ),
+                        "method_id": "m-1",
+                        "instructor_role": "Observe les réalisations et renseigne la grille formative.",
+                        "learner_activity": "Présente le résultat obtenu et participe au bilan.",
+                        "competency_codes": competency_codes[:1],
+                        "resource_ids": ["r-1"],
+                    },
+                ]
+            else:
+                activities = [
+                    {
+                        "order": 1,
+                        "title": "Mise en situation et présentation",
+                        "phase": "introduction",
+                        "duration_minutes": intro_minutes,
+                        "description": (
+                            "Introduction ciblée des objectifs et des consignes de travail."
+                        ),
+                        "method_id": "m-1",
+                        "instructor_role": "Présente la consigne et le cadre d'exécution.",
+                        "learner_activity": "Prend connaissance des objectifs et prépare son poste.",
+                        "competency_codes": competency_codes[:1],
+                        "resource_ids": ["r-1"],
+                    },
+                    {
+                        "order": 2,
+                        "title": "Application pratique et vérification",
+                        "phase": "guided_practice",
+                        "duration_minutes": remaining,
+                        "description": (
+                            "Application guidée suivie d'une vérification formative immédiate."
+                        ),
+                        "method_id": "m-2",
+                        "instructor_role": "Accompagne l'exécution et valide le critère clé.",
+                        "learner_activity": "Réalise l'application demandée sur le poste.",
+                        "competency_codes": competency_codes,
+                        "resource_ids": ["r-1", "r-2"],
+                    },
+                ]
+
+        description = (
+            "Plan pédagogique structuré élaboré via MockProvider à partir du contexte "
+            "officiel approuvé (sortie déterministe simulée, non générée par un modèle réel)."
+        )
+        source_references = list(valid_citations)
+        learning_objectives: list[dict[str, Any]] = [
+            {
+                "objective_id": "obj-1",
+                "statement": primary_obj_statement,
+                "proposed_classification": primary_obj_classification,
+                "competency_codes": competency_codes,
+                "supporting_citation_ids": list(primary_obj_citation_ids),
+            }
+        ]
+
+        # Scenario-specific deterministic variations (all 9 PLAN_MOCK_SCENARIOS)
+        if scenario == "empty_citations":
+            source_references = []
+            learning_objectives[0]["supporting_citation_ids"] = []
+        elif scenario == "fabricated_chunk":
+            source_references = [
+                {
+                    "citation_id": "cit-fab-1",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": "00000000-0000-4000-8000-00000000dead",
+                    "baseline_ref": None,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Citation fabriquée vers un segment inexistant hors instantané autorisé.",
+                }
+            ]
+            learning_objectives[0]["supporting_citation_ids"] = ["cit-fab-1"]
+        elif scenario == "role_mismatch":
+            if guide_ped_chunk is not None:
+                mismatch_ref: dict[str, Any] = {
+                    "citation_id": "cit-mismatch-1",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(guide_ped_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Guide pédagogique cité indûment comme exigence officielle PDM.",
+                }
+            elif guide_eval_chunk is not None:
+                mismatch_ref = {
+                    "citation_id": "cit-mismatch-1",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(guide_eval_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Guide d'évaluation cité indûment comme exigence officielle PDM.",
+                }
+            elif pdm_chunk is not None:
+                mismatch_ref = {
+                    "citation_id": "cit-mismatch-1",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": str(pdm_chunk["chunk_id"]),
+                    "baseline_ref": None,
+                    "claim_type": "pedagogical_guidance",
+                    "target_section": "methods",
+                    "claim": "Fragment PDM cité indûment avec le rôle guide pédagogique.",
+                }
+            else:
+                mismatch_ref = {
+                    "citation_id": "cit-mismatch-1",
+                    "ref_kind": "structured_baseline",
+                    "chunk_id": None,
+                    "baseline_ref": module_baseline_ref,
+                    "claim_type": "evaluation_guidance",
+                    "target_section": "assessment",
+                    "claim": "Référence module PDM citée indûment comme guide d'évaluation.",
+                }
+            source_references = [mismatch_ref]
+            learning_objectives[0]["supporting_citation_ids"] = ["cit-mismatch-1"]
+        elif scenario == "enrichment_as_official":
+            enrichment_chunk_id = (
+                str(enrichment_chunk["chunk_id"])
+                if enrichment_chunk is not None
+                else "00000000-0000-4000-8000-00000000e001"
+            )
+            source_references = [
+                {
+                    "citation_id": "cit-enrich-official-1",
+                    "ref_kind": "retrieved_chunk",
+                    "chunk_id": enrichment_chunk_id,
+                    "baseline_ref": None,
+                    "claim_type": "official_requirement",
+                    "target_section": "objectives",
+                    "claim": "Enrichissement Formateur présenté indûment comme exigence officielle.",
+                }
+            ]
+            learning_objectives[0]["proposed_classification"] = "official_requirement"
+            learning_objectives[0]["supporting_citation_ids"] = ["cit-enrich-official-1"]
+        elif scenario == "secret_leak":
+            # Synthetic non-real token matching services/api/src/domain/secret-scanner.ts
+            description = (
+                "Plan pédagogique contenant un jeton synthétique de test de sécurité "
+                "sk_test_mockSyntheticLeakToken000001 pour vérifier la détection sans écho."
+            )
+
+        return {
+            "schema_version": "1.0",
+            "title": title,
+            "description": description,
+            "learner_level": learner_level,
+            "delivery_type": delivery_type,
+            "prerequisites": ["Connaissances de base du module et consignes atelier."],
+            "learning_objectives": learning_objectives,
+            "competency_codes": competency_codes,
+            "pedagogical_methods": [
+                {
+                    "method_id": "m-1",
+                    "name": "Exposé interactif",
+                    "rationale": "Structure les notions clés et clarifie les critères attendus.",
+                },
+                {
+                    "method_id": "m-2",
+                    "name": "Démonstration suivie de pratique guidée",
+                    "rationale": "Favorise l'acquisition progressive des gestes professionnels.",
+                },
+            ],
+            "activities": activities,
+            "resources": [
+                {
+                    "resource_id": "r-1",
+                    "name": "Support technique et fiche de consignes",
+                    "category": "documentation",
+                    "requirement_level": "mandatory",
+                    "quantity_or_spec": "1 exemplaire par apprenant",
+                    "constraint_note": None,
+                },
+                {
+                    "resource_id": "r-2",
+                    "name": "Poste de travail équipé",
+                    "category": "equipment",
+                    "requirement_level": "mandatory",
+                    "quantity_or_spec": "1 poste pour 2 apprenants",
+                    "constraint_note": "Vérifier la disponibilité atelier avant la séance.",
+                },
+            ],
+            "safety_instructions": [
+                "Porter les équipements de protection individuelle requis avant toute manipulation."
+            ],
+            "assessment_approach": {
+                "summary": (
+                    "Observation formative continue lors de la pratique guidée complétée "
+                    "par une vérification orale des critères clés."
+                ),
+                "methods": ["formative_check", "practical_observation"],
+                "evaluation_criteria_codes": criteria_codes,
+                "observable_evidence": [
+                    "Exécution conforme de la procédure étape par étape sans erreur critique."
+                ],
+            },
+            "source_references": source_references,
+            "uncertainties_or_gaps": [],
         }

@@ -1,18 +1,70 @@
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
+import type postgres from "postgres";
 import request from "supertest";
 import type { Express } from "express";
-import { createDb, type Db } from "../src/db/client.js";
+import { createDb, createDbFromUrl, type Db } from "../src/db/client.js";
 import { roles, userRoles, users } from "../src/db/schema.js";
 import { loadEnv } from "../src/env.js";
 import type { SessionClaims } from "../src/http/session.js";
-import "./test-env.js";
+import {
+  TEST_API_DATABASE_URL,
+  TEST_DATABASE_URL,
+  TEST_LEARNER_DATABASE_URL,
+  TEST_WORKER_DATABASE_URL,
+} from "./test-env.js";
 
 export const apiEnv = loadEnv();
 
+/** Legacy single-connection factory retained strictly for untouched Ticket 03–07 integration tests. */
 export function createTestDb(): { db: Db; close: () => Promise<void> } {
   const { db, client } = createDb(apiEnv);
   return { db, close: () => client.end() };
+}
+
+export interface FourRoleTestDbs {
+  ownerDb: Db;
+  ownerClient: postgres.Sql;
+  apiDb: Db;
+  apiClient: postgres.Sql;
+  workerDb: Db;
+  workerClient: postgres.Sql;
+  learnerTestDb: Db;
+  learnerTestClient: postgres.Sql;
+  close: () => Promise<void>;
+}
+
+/**
+ * Four-connection PG17 test harness (ADR-10 Decision 9):
+ * - ownerDb: migrations, privileged fixture seeding (createTestUser), catalog audits
+ * - apiDb: authenticated as ipa_api (Express routes & services)
+ * - workerDb: authenticated as ipa_worker (Worker jobs, outbox, source indexing)
+ * - learnerTestDb: authenticated as ipa_t8_learner_test (LearnerRetrievalRepository)
+ */
+export function createFourRoleTestDbs(): FourRoleTestDbs {
+  const owner = createDbFromUrl(TEST_DATABASE_URL, { max: 5 });
+  const api = createDbFromUrl(TEST_API_DATABASE_URL, { max: 5 });
+  const worker = createDbFromUrl(TEST_WORKER_DATABASE_URL, { max: 5 });
+  const learner = createDbFromUrl(TEST_LEARNER_DATABASE_URL, { max: 3 });
+
+  return {
+    ownerDb: owner.db,
+    ownerClient: owner.client,
+    apiDb: api.db,
+    apiClient: api.client,
+    workerDb: worker.db,
+    workerClient: worker.client,
+    learnerTestDb: learner.db,
+    learnerTestClient: learner.client,
+    close: async () => {
+      await Promise.all([
+        owner.client.end(),
+        api.client.end(),
+        worker.client.end(),
+        learner.client.end(),
+      ]);
+    },
+  };
 }
 
 const SALT_ROUNDS = 10;

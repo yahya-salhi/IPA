@@ -1,13 +1,13 @@
 import type { Logger } from "pino";
 import type { Db } from "./db/client.js";
-import type { ApiEnv } from "./env.js";
+import type { AppConfigEnv } from "./env.js";
 import type { AiEngineClient } from "./ports/ai-engine-client.js";
 import type { AiRunQueue } from "./ports/ai-queue.js";
 import type { DownstreamReReviewMarker } from "./ports/downstream-rereview-marker.js";
 import type { SourceParser } from "./ports/source-parser.js";
 
 export interface AppDeps {
-  env: ApiEnv;
+  env: AppConfigEnv;
   db: Db;
   logger: Logger;
   /** Injected in tests; production uses the HTTP adapter to the Python engine. */

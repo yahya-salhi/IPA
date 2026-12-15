@@ -77,7 +77,7 @@ export function ExtractionStep({
       {sources.length === 0 ? (
         <div className="rounded-md border border-status-yellow-border bg-status-yellow-light p-4 text-sm text-status-yellow-fg">
           Aucun document officiel déposé pour cette matière. Revenez à l'étape précédente pour
-          téléverser le PDM et les guides officiels.
+          téléverser le Programme d'études et les guides officiels.
         </div>
       ) : null}
 

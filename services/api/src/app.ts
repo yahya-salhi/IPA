@@ -8,6 +8,7 @@ import { makeAuthRouter } from "./routes/auth-routes.js";
 import { makeSubjectRouter } from "./routes/subject-routes.js";
 import { makeCurriculumRouter } from "./routes/curriculum-routes.js";
 import { makeHealthRouter } from "./routes/health-routes.js";
+import { makeSessionTemplateRouter } from "./routes/session-template-routes.js";
 import type { AppConfig } from "./app-deps.js";
 import { createDefaultReReviewMarkers } from "./ports/downstream-rereview-marker.js";
 import { createHttpAiEngineClient } from "./services/ai-engine-client-http.js";
@@ -34,16 +35,17 @@ export function createApp(config: AppConfig): express.Express {
     app.set("trust proxy", 1);
   }
 
-  // Fixed middleware order (code-standards §5): security headers, cookies, body
-  // parsing, then request-id → logging; auth/authorization/validation live on routers.
+  // Fixed middleware order (code-standards §5, ADR-10 D1 §1.2, Slice 4 D4):
+  // security headers, cookies, request-id → logging run BEFORE all body parsers
+  // and routers; protected routers parse JSON only after requireAuth + requireRole.
   app.use(helmet());
   app.use(cookieParser());
-  app.use(express.json({ limit: "100kb" }));
   app.use(requestContext(deps.logger));
 
   app.use("/api/auth", makeAuthRouter(deps));
   app.use("/api/subjects", makeSubjectRouter(deps));
   app.use("/api/curriculum", makeCurriculumRouter(deps));
+  app.use("/api/session-templates", makeSessionTemplateRouter(deps));
   app.use("/api/ai", makeAiRouter(deps));
   app.use("/api", makeHealthRouter(deps));
 

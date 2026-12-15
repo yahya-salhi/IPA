@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   curriculumProposalSchema,
+  resolveReReviewFlagRequestSchema,
   type AppliedCorrection,
   type CurriculumCompareResponse,
   type CurriculumIssue,
@@ -11,6 +12,7 @@ import {
   type ExtractedConflictValue,
   type ProvenanceReference,
   type ReReviewFlagStatus,
+  type ReReviewTargetType,
   type SourceCategory,
   type SourceDocumentVersionHistoryResponse,
 } from "@ipa/contracts";
@@ -1244,6 +1246,7 @@ export async function approveCurriculumVersion(
           scopePolicy: "future_sessions_only" as const,
           targetType: flag.targetType,
           targetId: flag.targetId,
+          sessionTemplateId: flag.sessionTemplateId ?? null,
           targetKey: flag.targetKey,
           changeSummary: flag.changeSummary,
           diffDetails: flag.diffDetails,
@@ -1826,6 +1829,36 @@ export async function compareCurriculumVersions(
   };
 }
 
+type ReReviewFlagRow = typeof curriculumReReviewFlags.$inferSelect;
+
+function toReReviewFlagDto(
+  flag: ReReviewFlagRow,
+  versionNumberById: ReadonlyMap<string, number>,
+): CurriculumReReviewFlagDto {
+  return {
+    id: flag.id,
+    subjectId: flag.subjectId,
+    fromVersionId: flag.fromVersionId,
+    fromVersionNumber: versionNumberById.get(flag.fromVersionId) ?? 1,
+    toVersionId: flag.toVersionId,
+    toVersionNumber: versionNumberById.get(flag.toVersionId) ?? 1,
+    scopePolicy: flag.scopePolicy,
+    targetType: flag.targetType,
+    targetId: flag.targetId,
+    sessionTemplateId: flag.sessionTemplateId,
+    targetKey: flag.targetKey,
+    changeSummary: flag.changeSummary,
+    diffDetails: flag.diffDetails,
+    status: flag.status,
+    resolutionTrigger: flag.resolutionTrigger,
+    resolutionRefId: flag.resolutionRefId,
+    resolvedBy: flag.resolvedBy,
+    resolvedAt: flag.resolvedAt ? flag.resolvedAt.toISOString() : null,
+    resolutionNote: flag.resolutionNote,
+    createdAt: flag.createdAt.toISOString(),
+  };
+}
+
 /** Lists persisted re-review flags for a subject with version numbers resolved. */
 export async function listReReviewFlags(
   db: Db,
@@ -1860,39 +1893,55 @@ export async function listReReviewFlags(
 
   const versionNumberById = new Map(versions.map((v) => [v.id, v.versionNumber] as const));
 
-  return flags.map((flag) => ({
-    id: flag.id,
-    subjectId: flag.subjectId,
-    fromVersionId: flag.fromVersionId,
-    fromVersionNumber: versionNumberById.get(flag.fromVersionId) ?? 1,
-    toVersionId: flag.toVersionId,
-    toVersionNumber: versionNumberById.get(flag.toVersionId) ?? 1,
-    scopePolicy: flag.scopePolicy,
-    targetType: flag.targetType,
-    targetId: flag.targetId,
-    targetKey: flag.targetKey,
-    changeSummary: flag.changeSummary,
-    diffDetails: flag.diffDetails,
-    status: flag.status,
-    resolutionTrigger: flag.resolutionTrigger,
-    resolutionRefId: flag.resolutionRefId,
-    resolvedBy: flag.resolvedBy,
-    resolvedAt: flag.resolvedAt ? flag.resolvedAt.toISOString() : null,
-    resolutionNote: flag.resolutionNote,
-    createdAt: flag.createdAt.toISOString(),
-  }));
+  return flags.map((flag) => toReReviewFlagDto(flag, versionNumberById));
+}
+
+function resolveManualFlagTrigger(
+  targetType: ReReviewTargetType,
+): "structural_acknowledged" | "template_re_review_acknowledged" {
+  switch (targetType) {
+    case "amendment":
+      throw conflictError(
+        "Un signalement d'amendement ne peut être résolu que par une confirmation explicite de compatibilité ou une nouvelle version approuvée de l'amendement.",
+      );
+    case "module":
+    case "sequence":
+    case "seance":
+      return "structural_acknowledged";
+    case "session_template":
+      return "template_re_review_acknowledged";
+    default:
+      throw conflictError("Type de signalement de révision non pris en charge.");
+  }
 }
 
 /**
- * Resolves a structural future-session re-review flag (module, sequence, or séance) with a
- * documented Formateur acknowledgement. Refuses amendment flags (which can only resolve via
- * explicit compatibility confirmation or a superseding approved amendment).
+ * Resolves a structural (`module` | `sequence` | `seance` → `structural_acknowledged`)
+ * or session-template (`session_template` → `template_re_review_acknowledged`)
+ * future-session re-review flag with a mandatory trimmed Formateur acknowledgement
+ * (ADR-07 §4.10, ADR-09 §1.2, ADR-10 D1 §1.4).
+ *
+ * Refuses `amendment` flags, which resolve exclusively via Ticket 05 compatibility
+ * confirmation or a superseding approved amendment.
  */
-export async function resolveStructuralReReviewFlag(
+export async function resolveReReviewFlag(
   db: Db,
   input: { flagId: string; actorId: string; resolutionNote: string },
 ): Promise<CurriculumReReviewFlagDto> {
   const { subjectId } = await assertReReviewFlagAccess(db, input.actorId, input.flagId);
+
+  const parsedNote = resolveReReviewFlagRequestSchema.safeParse({
+    resolutionNote: input.resolutionNote,
+  });
+  if (!parsedNote.success) {
+    throw validationError(
+      parsedNote.error.issues.map((issue) => ({
+        field: issue.path.map(String).join(".") || "resolutionNote",
+        message: issue.message,
+      })),
+    );
+  }
+  const trimmedNote = parsedNote.data.resolutionNote;
 
   const resolved = await db.transaction(async (tx) => {
     await lockSubjectForUpdate(tx, subjectId, input.actorId);
@@ -1905,11 +1954,7 @@ export async function resolveStructuralReReviewFlag(
     const flag = rows[0];
     if (!flag) throw forbiddenError();
 
-    if (flag.targetType === "amendment") {
-      throw conflictError(
-        "Un signalement d'amendement ne peut être résolu que par une confirmation explicite de compatibilité ou une nouvelle version approuvée de l'amendement.",
-      );
-    }
+    const resolutionTrigger = resolveManualFlagTrigger(flag.targetType);
     if (flag.status !== "pending_re_review") {
       throw conflictError("Ce signalement de révision est déjà résolu et immuable.");
     }
@@ -1919,10 +1964,10 @@ export async function resolveStructuralReReviewFlag(
         .update(curriculumReReviewFlags)
         .set({
           status: "resolved",
-          resolutionTrigger: "structural_acknowledged",
+          resolutionTrigger,
           resolvedBy: input.actorId,
           resolvedAt: sql`now()`,
-          resolutionNote: input.resolutionNote,
+          resolutionNote: trimmedNote,
         })
         .where(
           and(
@@ -1944,9 +1989,12 @@ export async function resolveStructuralReReviewFlag(
         fromVersionId: updated.fromVersionId,
         toVersionId: updated.toVersionId,
         targetType: updated.targetType,
+        ...(updated.targetType === "session_template" && updated.sessionTemplateId
+          ? { sessionTemplateId: updated.sessionTemplateId }
+          : {}),
         targetKey: updated.targetKey,
-        resolutionTrigger: "structural_acknowledged",
-        resolutionNote: input.resolutionNote,
+        resolutionTrigger,
+        resolutionNote: trimmedNote,
       },
     });
 
@@ -1959,25 +2007,5 @@ export async function resolveStructuralReReviewFlag(
     .where(inArray(curriculumVersions.id, [resolved.fromVersionId, resolved.toVersionId]));
   const versionNumberById = new Map(versionRows.map((v) => [v.id, v.versionNumber] as const));
 
-  return {
-    id: resolved.id,
-    subjectId: resolved.subjectId,
-    fromVersionId: resolved.fromVersionId,
-    fromVersionNumber: versionNumberById.get(resolved.fromVersionId) ?? 1,
-    toVersionId: resolved.toVersionId,
-    toVersionNumber: versionNumberById.get(resolved.toVersionId) ?? 1,
-    scopePolicy: resolved.scopePolicy,
-    targetType: resolved.targetType,
-    targetId: resolved.targetId,
-    targetKey: resolved.targetKey,
-    changeSummary: resolved.changeSummary,
-    diffDetails: resolved.diffDetails,
-    status: resolved.status,
-    resolutionTrigger: resolved.resolutionTrigger,
-    resolutionRefId: resolved.resolutionRefId,
-    resolvedBy: resolved.resolvedBy,
-    resolvedAt: resolved.resolvedAt ? resolved.resolvedAt.toISOString() : null,
-    resolutionNote: resolved.resolutionNote,
-    createdAt: resolved.createdAt.toISOString(),
-  };
+  return toReReviewFlagDto(resolved, versionNumberById);
 }

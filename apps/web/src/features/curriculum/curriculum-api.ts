@@ -12,6 +12,7 @@ import {
   curriculumApprovalResponseSchema,
   curriculumCompareResponseSchema,
   curriculumCorrectionSchema,
+  curriculumVersionHierarchyResponseSchema,
   curriculumVersionListResponseSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
@@ -30,6 +31,7 @@ import {
   type CurriculumCompareResponse,
   type CurriculumCorrection,
   type CurriculumReReviewFlagDto,
+  type CurriculumVersionHierarchyResponse,
   type CurriculumVersionSummaryDto,
   type ExtractionResponse,
   type InstructorAmendmentDto,
@@ -122,6 +124,17 @@ export async function fetchCurriculumVersion(versionId: string): Promise<Extract
   return extractionResponseSchema.parse(raw);
 }
 
+/**
+ * C1 persisted curriculum hierarchy (modules -> sequences -> seances with DB UUIDs).
+ * Returns 200 for approved and read-only superseded versions; 409 CURRICULUM_NOT_APPROVED for draft.
+ */
+export async function fetchCurriculumVersionHierarchy(
+  versionId: string,
+): Promise<CurriculumVersionHierarchyResponse> {
+  const raw = await apiFetch(`/api/curriculum/versions/${encodeURIComponent(versionId)}/hierarchy`);
+  return curriculumVersionHierarchyResponseSchema.parse(raw);
+}
+
 export async function applyCurriculumCorrection(
   versionId: string,
   input: CurriculumCorrection,
@@ -187,7 +200,7 @@ export async function fetchReReviewFlags(
   return reReviewFlagListResponseSchema.parse(raw).flags;
 }
 
-export async function resolveStructuralReReviewFlag(
+export async function resolveReReviewFlag(
   flagId: string,
   resolutionNote: string,
 ): Promise<CurriculumReReviewFlagDto> {
@@ -200,6 +213,13 @@ export async function resolveStructuralReReviewFlag(
     },
   );
   return resolveReReviewFlagResponseSchema.parse(raw).flag;
+}
+
+export async function resolveStructuralReReviewFlag(
+  flagId: string,
+  resolutionNote: string,
+): Promise<CurriculumReReviewFlagDto> {
+  return resolveReReviewFlag(flagId, resolutionNote);
 }
 
 export async function fetchSubjectAmendments(

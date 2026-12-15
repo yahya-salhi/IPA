@@ -4,11 +4,11 @@
 
 **Blocked by:** 04 — Import, review, and approve the official curriculum; 07 — Grounded retrieval index over approved sources.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The Formateur selects an approved séance template; the workflow loads only authorized Formateur-scoped curriculum context (approved version, objectives, competencies, duration, source references) and retrieved approved sources preserving `document_category` (`pdm` [Programme d'études], `guide_pedagogique`, `guide_evaluation`; `NULL` for `instructor_defined` enrichment) and `origin` (`official` / `instructor_defined`), grounding official requirements/competencies/objectives in the Programme d'études (`pdm`), pedagogical methods/structure/activities in the Guide Pédagogique (`guide_pedagogique`), and assessment methods/criteria in the Guide d'Évaluation (`guide_evaluation`) when relevant.
-- [ ] The generated plan is schema-validated against a versioned typed output model; malformed output triggers one bounded repair attempt, then a recoverable error that preserves the existing draft.
-- [ ] Deterministic validation checks activity timing against the séance duration, required fields, competency mapping and resource constraints.
-- [ ] The plan is visibly marked AI-assisted and unapproved until the Formateur reviews and approves it as final authority; run provenance (model, prompt/schema versions, sources with `document_category` and `origin`) is recorded, and instructor-defined enrichment is never presented as an official curriculum requirement.
-- [ ] The Formateur can regenerate the plan without losing unrelated approved content.
-- [ ] No plan can be generated from an unapproved curriculum version.
+- [x] The Formateur selects an approved séance template; the workflow loads only authorized Formateur-scoped curriculum context (approved version, objectives, competencies, duration, source references) and retrieved approved sources preserving `document_category` (`pdm` [Programme d'études], `guide_pedagogique`, `guide_evaluation`; `NULL` for `instructor_defined` enrichment) and `origin` (`official` / `instructor_defined`), grounding official requirements/competencies/objectives in the Programme d'études (`pdm`), pedagogical methods/structure/activities in the Guide Pédagogique (`guide_pedagogique`), and assessment methods/criteria in the Guide d'Évaluation (`guide_evaluation`) when relevant.
+- [x] The generated plan is schema-validated against a versioned typed output model; malformed output triggers one bounded repair attempt, then a recoverable error that preserves the existing draft.
+- [x] Deterministic validation checks activity timing against the séance duration, required fields, competency mapping and resource constraints.
+- [x] The plan is visibly marked AI-assisted and unapproved until the Formateur reviews and approves it as final authority; run provenance (model, prompt/schema versions, sources with `document_category` and `origin`) is recorded, and instructor-defined enrichment is never presented as an official curriculum requirement.
+- [x] The Formateur can regenerate the plan without losing unrelated approved content.
+- [x] No plan can be generated from an unapproved curriculum version.

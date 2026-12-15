@@ -86,10 +86,13 @@ export async function ensureManifestForSubject(
   db: Db,
   subjectId: string,
 ): Promise<SourceIndexManifestRow> {
-  await db
-    .insert(sourceIndexManifests)
-    .values({ subjectId })
-    .onConflictDoNothing({ target: sourceIndexManifests.subjectId });
+  // C2 Conflict 2 Option A1: explicit single-column INSERT (subject_id) so PG17 column-level
+  // INSERT (subject_id) privilege on source_index_manifests succeeds for both ipa_api and ipa_worker.
+  await db.execute(sql`
+    INSERT INTO public.source_index_manifests (subject_id)
+    VALUES (${subjectId}::uuid)
+    ON CONFLICT (subject_id) DO NOTHING
+  `);
 
   const [row] = await db
     .select()

@@ -16,11 +16,13 @@ from .base import (
     ProviderError,
     ProviderHealth,
     ProviderLocality,
+    ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     RerankResult,
     StructuredOutputValidationError,
     UnsupportedCapabilityError,
+    parse_retry_after_header,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -716,8 +718,9 @@ class OpenRouterProvider:
                 "Crédits ou quota OpenRouter insuffisants pour exécuter cette requête.",
             )
         if response.status_code == 429:
-            raise ProviderUnavailableError(
-                "Limite de débit OpenRouter atteinte ; nouvelle tentative ultérieure requise."
+            raise ProviderRateLimitError(
+                "Limite de débit OpenRouter atteinte ; nouvelle tentative ultérieure requise.",
+                retry_after_seconds=parse_retry_after_header(response.headers.get("Retry-After")),
             )
         if response.status_code >= 500:
             raise ProviderUnavailableError()

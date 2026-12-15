@@ -53,7 +53,7 @@ Formateur name · Logout
   - `Apprenant` (never student/pupil)
   - `Séance` (never class/lesson)
   - `Travaux Pratiques / TP` (never homework/assignment)
-  - `PDM`, `Guide Pédagogique`, `Guide d'Évaluation`, `EFM`
+  - `Programme d'études` (internal enum code `pdm`, compact UI code `PE` with full tooltip; never expose `PDM` in French UI labels per spec4 §3.1), `Guide Pédagogique` (`GP`), `Guide d'Évaluation` (`GE`), `EFM`
 - **Technical Programming Terms:** common IT terms (`router`, `middleware`, `loop`, `props`, `commit`, `endpoint`) remain in English with a brief French explanation on first appearance.
 - **No full-English mode switch:** the interface and tutor stay French-first even when a learner requests English — the adaptation is explaining terms in French, never abandoning French delivery.
 - **Action Verbs:** clear, active imperative verbs on buttons: *"Valider le plan"*, *"Publier le pack"*, *"Déverrouiller"*, *"Soumettre le TP"*.
@@ -94,7 +94,7 @@ padding: 16px;
 | **H3 (Sub-block)** | `text-sm font-semibold text-text-primary` | Sub-sections, exercise labels |
 | **Body (Lessons / Descriptions)** | `text-sm font-normal text-text-secondary leading-relaxed` | Objectives, slide notes, instructions |
 | **Captions / Meta** | `text-xs font-medium text-text-muted` | Timestamps, durations, helper text |
-| **Code & Competency Tags** | `font-mono text-xs text-text-primary` | Code blocks, terminal steps, PDM tags |
+| **Code & Competency Tags** | `font-mono text-xs text-text-primary` | Code blocks, terminal steps, Programme d'études tags |
 
 ---
 
@@ -104,7 +104,7 @@ Every learning objective, TP criteria, and formative question must display an an
 
 ```tsx
 <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-surface-secondary border border-border text-xs font-mono text-text-secondary">
-  [PDM: Compétence 03.1]
+  [Programme d'études : Compétence 03.1]
 </span>
 ```
 

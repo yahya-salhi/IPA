@@ -38,5 +38,6 @@ RUN mkdir -p /repo/storage/sources && chown -R node:node /repo/storage
 
 USER node
 EXPOSE 3000
-# Startup order: idempotent migrate + seed (SEED_FORMATEUR_* env), then serve.
-CMD ["sh", "-c", "node services/api/dist/scripts/migrate.js && node services/api/dist/scripts/seed.js && node services/api/dist/src/index.js"]
+# API container runs strictly as ipa_api; migrations, role provisioning & seeding
+# run exclusively inside the dedicated one-shot `migrate` service (ADR-10 Decision 5).
+CMD ["node", "services/api/dist/src/index.js"]

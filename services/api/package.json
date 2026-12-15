@@ -4,15 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=../../.env --env-file-if-exists=.env src/index.ts",
-    "dev:worker": "tsx watch --env-file-if-exists=../../.env --env-file-if-exists=.env src/worker.ts",
+    "dev": "node scripts/dev-launch.mjs api",
+    "dev:worker": "node scripts/dev-launch.mjs worker",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/index.js",
     "start:worker": "node dist/src/worker.js",
     "db:migrate": "node dist/scripts/migrate.js",
+    "db:reconcile": "node dist/scripts/reconcile-privileges.js",
+    "db:provision-roles": "node dist/scripts/provision-roles.js",
     "db:seed": "node dist/scripts/seed.js",
+    "db:migrate-service": "node dist/scripts/run-migrate-service.js",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.unit.config.ts"
+    "test:unit": "vitest run --config vitest.unit.config.ts",
+    "test:layer2": "vitest run --config vitest.layer2.config.ts",
+    "test:layer3": "vitest run --config vitest.layer3.config.ts"
   },
   "dependencies": {
     "@ipa/contracts": "*",

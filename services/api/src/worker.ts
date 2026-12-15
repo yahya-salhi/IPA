@@ -1,7 +1,7 @@
 import { Worker } from "bullmq";
-import pino from "pino";
-import { createDb } from "./db/client.js";
-import { loadEnv } from "./env.js";
+import { assertDatabaseIdentity, createDbFromUrl } from "./db/client.js";
+import { loadWorkerEnv } from "./env.js";
+import { createAppLogger } from "./http/logger.js";
 import { createHttpAiEngineClient } from "./services/ai-engine-client-http.js";
 import { createHttpSourceParser } from "./services/ai-engine-parser.js";
 import { createBullMqQueue, createRedisClient } from "./services/ai-queue-bullmq.js";
@@ -9,22 +9,37 @@ import {
   processAiRunJob,
   publishPendingOutboxBatch,
   reapExpiredLeases,
+  type PlanCapableAiWorkerDeps,
 } from "./services/ai-worker-service.js";
 
-const env = loadEnv();
-const logger = pino({
-  level: env.LOG_LEVEL,
-  redact: {
-    paths: ["password", "passwordHash", "req.headers.cookie", "req.headers.authorization"],
-    censor: "[REDACTED]",
-  },
-});
+const env = loadWorkerEnv();
+const logger = createAppLogger(env.LOG_LEVEL);
 
-const { db, client } = createDb(env);
+const { db, client } = createDbFromUrl(env.WORKER_DATABASE_URL);
+try {
+  await assertDatabaseIdentity(client, "ipa_worker");
+} catch (error) {
+  logger.fatal(
+    { reason: error instanceof Error ? error.message : String(error) },
+    "Worker startup aborted: PostgreSQL runtime identity check failed",
+  );
+  await client.end({ timeout: 5 });
+  process.exit(1);
+}
+
 const parser = createHttpSourceParser(env.AI_ENGINE_URL, env.AI_ENGINE_TIMEOUT_MS);
 const aiEngineClient = createHttpAiEngineClient(env.AI_ENGINE_URL, env.AI_RUN_TIMEOUT_MS);
 const aiQueue = createBullMqQueue(env.REDIS_URL);
-const workerDeps = { env, db, logger, parser, aiEngineClient, aiQueue };
+// Production worker executes every workflow, including `pedagogical_plan_generation`:
+// statically require the plan-capable AI Engine client (Ticket 08, ADR-10 D9 Clarification 4).
+const workerDeps: PlanCapableAiWorkerDeps = {
+  env,
+  db,
+  logger,
+  parser,
+  aiEngineClient,
+  aiQueue,
+};
 const workerId = `ipa-worker-${process.pid}`;
 
 const workerRedis = createRedisClient(env.REDIS_URL);

@@ -258,7 +258,131 @@ export async function queryFormateurRetrievalCandidates(
 
   const rows = await db.execute<RawFormateurSqlRow>(combinedQuery);
 
-  return rows.map((row) => ({
+  return rows.map(mapRawFormateurRow);
+}
+
+export interface FormateurEnrichmentRetrievalInput {
+  subjectId: string;
+  curriculumVersionId: string;
+  amendmentIds: readonly string[];
+  queryText: string;
+  queryEmbedding: readonly number[];
+  embeddingIdentity: EmbeddingIdentity;
+  candidateLimit: number;
+}
+
+/**
+ * Dedicated Stage 1 Formateur enrichment-only retrieval helper (Ticket 08 D3 / ADR-03).
+ *
+ * Enforces strict fail-closed pre-retrieval authorization:
+ * - Returns `[]` immediately without executing SQL when `amendmentIds` is empty.
+ * - Queries ONLY `origin = 'instructor_defined'`, `source_kind = 'instructor_amendment'`,
+ *   `document_category IS NULL`, `is_active = true`, `amendment_id IN (amendmentIds)`.
+ * - Joins live with `curriculum_versions (status = 'approved')`,
+ *   `instructor_amendments (lifecycle_status = 'approved' AND superseded_by_id IS NULL)`,
+ *   and `(pinned_curriculum_version_id = cv.id OR EXISTS active unrevoked compatibility)`.
+ * - Enforces exact 5-tuple `EmbeddingIdentity` (`IS NOT DISTINCT FROM` on `embedding_model_digest`).
+ * - NEVER consults `metadata_json` for authorization; NEVER falls back to subject-wide enrichment.
+ */
+export async function queryFormateurEnrichmentCandidates(
+  db: Db,
+  input: FormateurEnrichmentRetrievalInput,
+): Promise<FormateurRetrievalCandidate[]> {
+  const uniqueAmendmentIds = Array.from(
+    new Set(input.amendmentIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+  );
+  if (uniqueAmendmentIds.length === 0) {
+    return [];
+  }
+
+  const vectorLiteral = formatVectorLiteral(input.queryEmbedding);
+  const amendmentIdList = sql.join(
+    uniqueAmendmentIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+
+  const query = sql`
+    SELECT
+      sc.id AS chunk_id,
+      sc.subject_id,
+      cv.id AS curriculum_version_id,
+      sc.origin,
+      sc.source_kind,
+      ia.visibility,
+      sc.document_version_id,
+      sc.document_category,
+      sc.amendment_id,
+      sc.amendment_kind,
+      sc.pinned_curriculum_version_id,
+      (ia.pinned_curriculum_version_id <> cv.id) AS enrichment_compatibility_confirmed,
+      sc.chunk_index,
+      sc.element_kind,
+      sc.page_number,
+      sc.section,
+      sc.location,
+      sc.content,
+      sc.content_sha256,
+      sc.embedding_provider,
+      sc.embedding_model,
+      sc.embedding_model_digest,
+      sc.embedding_dimensions,
+      sc.is_mock,
+      (sc.embedding <=> ${vectorLiteral}::vector)::double precision AS cosine_distance,
+      (
+        CASE
+          WHEN plainto_tsquery('french', ${input.queryText})::text = '' THEN 0::double precision
+          ELSE (
+            ts_rank_cd(sc.search_tsv, plainto_tsquery('french', ${input.queryText}))
+            + 0.5 * ts_rank_cd(
+              sc.search_tsv,
+              replace(plainto_tsquery('french', ${input.queryText})::text, ' & ', ' | ')::tsquery
+            )
+          )::double precision
+        END
+      ) AS lexical_rank
+    FROM source_chunks sc
+    INNER JOIN curriculum_versions cv
+      ON cv.id = ${input.curriculumVersionId}::uuid
+      AND cv.subject_id = ${input.subjectId}::uuid
+      AND cv.status = 'approved'
+    INNER JOIN instructor_amendments ia
+      ON ia.id = sc.amendment_id
+      AND ia.subject_id = ${input.subjectId}::uuid
+      AND ia.lifecycle_status = 'approved'
+      AND ia.superseded_by_id IS NULL
+    WHERE sc.is_active = true
+      AND sc.subject_id = ${input.subjectId}::uuid
+      AND sc.origin = 'instructor_defined'
+      AND sc.source_kind = 'instructor_amendment'
+      AND sc.document_category IS NULL
+      AND sc.amendment_id IN (${amendmentIdList})
+      AND sc.embedding_provider = ${input.embeddingIdentity.provider}
+      AND sc.embedding_model = ${input.embeddingIdentity.model}
+      AND sc.embedding_model_digest IS NOT DISTINCT FROM ${input.embeddingIdentity.modelDigest}
+      AND sc.embedding_dimensions = ${input.embeddingIdentity.dimensions}::int
+      AND sc.is_mock = ${input.embeddingIdentity.isMock}
+      AND (
+        ia.pinned_curriculum_version_id = cv.id
+        OR EXISTS (
+          SELECT 1
+          FROM amendment_version_compatibilities avc
+          WHERE avc.amendment_id = ia.id
+            AND avc.curriculum_version_id = cv.id
+            AND avc.subject_id = ${input.subjectId}::uuid
+            AND avc.revoked_at IS NULL
+        )
+      )
+    ORDER BY cosine_distance ASC, lexical_rank DESC, chunk_id ASC
+    LIMIT ${input.candidateLimit}::int
+  `;
+
+  const rows = await db.execute<RawFormateurSqlRow>(query);
+
+  return rows.map(mapRawFormateurRow);
+}
+
+function mapRawFormateurRow(row: RawFormateurSqlRow): FormateurRetrievalCandidate {
+  return {
     chunkId: row.chunk_id,
     subjectId: row.subject_id,
     curriculumVersionId: row.curriculum_version_id,
@@ -287,5 +411,5 @@ export async function queryFormateurRetrievalCandidates(
     },
     cosineDistance: Number(row.cosine_distance),
     lexicalRank: Number(row.lexical_rank),
-  }));
+  };
 }

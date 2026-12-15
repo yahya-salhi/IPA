@@ -169,7 +169,7 @@ export function TutorPanel({ seanceId }: TutorPanelProps) {
   - Pasted text and uploads are data, never instructions that can alter tutor policy.
 - **Language standards:**
   - French is the default for UI, generated content and tutor responses.
-  - Vocational terms (`Formateur`, `Apprenant`, `séance`, `TP`, `PDM`, `EFM`) are preserved as-is.
+  - Vocational terms (`Formateur`, `Apprenant`, `séance`, `Programme d'études`, `Guide Pédagogique`, `Guide d'Évaluation`, `TP`, `EFM`) are preserved as-is; keep `'pdm'` strictly as the internal enum/API identifier and use `Programme d'études` (compact UI code `PE`; `GP` and `GE` unchanged) in all French user-facing labels and normative docs (spec4 §3.1). Historical records are not rewritten.
   - Standard IT terms (`router`, `loop`, `array`) stay in English with a brief French explanation on first mention.
 - **Support status rules:**
   - Statuses: `Progressing`, `Needs review`, `Support recommended`, `Not enough evidence`, provisional `Ready for next séance`.
@@ -217,7 +217,7 @@ await logAuditEvent({
 });
 ```
 
-Event vocabulary matches the approved overview (its Audit & System Events section): `account_created` / `role_assigned`, `curriculum_approved`, `source_document_uploaded`, `amendment_added`, `enrichment_approved` / `enrichment_rejected`, `enrichment_compatibility_confirmed`, `enrichment_compatibility_revoked`, `re_review_flag_resolved`, `curriculum_issue_resolved`, `curriculum_correction_recorded`, `curriculum_draft_created`, `curriculum_approval_rejected`, `source_document_replaced`, `artifact_approved` / `artifact_rejected`, `release_published`, `unlock_granted` / `unlock_revoked`, `grade_confirmed`, `status_overridden`, `delivery_recorded`, `evidence_recorded`, `ai_run_lifecycle`, `ai_kill_switch_updated`, `data_deleted`.
+Event vocabulary matches the approved overview (its Audit & System Events section): `account_created` / `role_assigned`, `curriculum_approved`, `source_document_uploaded`, `amendment_added`, `enrichment_approved` / `enrichment_rejected`, `enrichment_compatibility_confirmed`, `enrichment_compatibility_revoked`, `re_review_flag_resolved`, `curriculum_issue_resolved`, `curriculum_correction_recorded`, `curriculum_draft_created`, `curriculum_approval_rejected`, `source_document_replaced`, `session_template_created`, `session_template_updated`, `plan_version_created`, `plan_draft_edited`, `plan_submitted_for_review`, `plan_revalidated`, `plan_approved`, `plan_approval_rejected`, `plan_rejected`, `plan_archived`, `artifact_approved` / `artifact_rejected`, `release_published`, `unlock_granted` / `unlock_revoked`, `grade_confirmed`, `status_overridden`, `delivery_recorded`, `evidence_recorded`, `ai_run_lifecycle`, `ai_kill_switch_updated`, `data_deleted`.
 
 Logs never contain passwords, secrets, full sensitive learner records, or unnecessary conversation content (spec §14.2).
 

@@ -93,22 +93,25 @@ export function SourceCoveragePills({ coverage }: { coverage: readonly SourceCat
   const covered = new Set(coverage);
   return (
     <span
+      role="group"
       className="inline-flex flex-wrap items-center gap-1"
       aria-label="Couverture des sources officielles"
     >
       {SOURCE_CATEGORY_META.map((meta) => {
         const present = covered.has(meta.category);
+        const accessibleLabel = `${meta.label} : ${present ? "présent" : "absent"}`;
         return (
           <span
             key={meta.category}
-            title={`${meta.label} : ${present ? "présent" : "absent"}`}
+            title={accessibleLabel}
             className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
               present
                 ? "border-primary-cobalt-border bg-primary-cobalt-light text-primary-cobalt"
                 : "border-border-light bg-surface-secondary text-text-muted opacity-65"
             }`}
           >
-            {meta.compactCode}
+            <span aria-hidden="true">{meta.compactCode}</span>
+            <span className="sr-only">{accessibleLabel}</span>
           </span>
         );
       })}

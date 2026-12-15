@@ -1,20 +1,25 @@
-import pino from "pino";
-import { loadEnv } from "./env.js";
-import { createDb } from "./db/client.js";
+import { loadApiEnv } from "./env.js";
+import { assertDatabaseIdentity, createDbFromUrl } from "./db/client.js";
 import { createApp } from "./app.js";
+import { createAppLogger } from "./http/logger.js";
 import { createHttpAiEngineClient } from "./services/ai-engine-client-http.js";
 import { createBullMqQueue } from "./services/ai-queue-bullmq.js";
 
-const env = loadEnv();
-const logger = pino({
-  level: env.LOG_LEVEL,
-  redact: {
-    paths: ["password", "passwordHash", "req.headers.cookie", "req.headers.authorization"],
-    censor: "[REDACTED]",
-  },
-});
+const env = loadApiEnv();
+const logger = createAppLogger(env.LOG_LEVEL);
 
-const { db, client } = createDb(env);
+const { db, client } = createDbFromUrl(env.API_DATABASE_URL);
+try {
+  await assertDatabaseIdentity(client, "ipa_api");
+} catch (error) {
+  logger.fatal(
+    { reason: error instanceof Error ? error.message : String(error) },
+    "API startup aborted: PostgreSQL runtime identity check failed",
+  );
+  await client.end({ timeout: 5 });
+  process.exit(1);
+}
+
 const aiEngineClient = createHttpAiEngineClient(env.AI_ENGINE_URL, env.AI_RUN_TIMEOUT_MS);
 const aiQueue = createBullMqQueue(env.REDIS_URL);
 const app = createApp({ env, db, logger, aiEngineClient, aiQueue });

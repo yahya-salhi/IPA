@@ -17,6 +17,7 @@ import {
   curriculumApprovalResponseSchema,
   curriculumCompareResponseSchema,
   curriculumCorrectionSchema,
+  curriculumVersionHierarchyResponseSchema,
   curriculumVersionListResponseSchema,
   extractionResponseSchema,
   issueResolutionRequestSchema,
@@ -47,6 +48,7 @@ import {
   submitAmendmentForReview,
   updateAmendmentDraft,
 } from "../services/amendment-service.js";
+import { getCurriculumVersionHierarchy } from "../services/curriculum-hierarchy-service.js";
 import {
   approveCurriculumVersion,
   compareCurriculumVersions,
@@ -64,7 +66,7 @@ import {
   listSourceDocuments,
   recordCurriculumCorrection,
   resolveCurriculumIssue,
-  resolveStructuralReReviewFlag,
+  resolveReReviewFlag,
   type CurriculumVersionSummary,
   type ExtractedDocumentVersionUpdate,
 } from "../services/curriculum-service.js";
@@ -127,6 +129,11 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.use(requireAuth(deps.env));
   router.use(requireRole("formateur"));
+
+  // Route-local JSON parser (D4 Option A): mounted strictly after requireAuth +
+  // requireRole on JSON mutation routes only, keeping binary upload/replace
+  // routes completely isolated on express.raw({ type: () => true }).
+  const jsonBody = express.json({ limit: "100kb" });
 
   router.get(
     "/subjects/:subjectId/versions",
@@ -217,6 +224,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/subjects/:subjectId/extract",
+    jsonBody,
     validate({ params: subjectParamsSchema }),
     async (req, res, next) => {
       try {
@@ -355,8 +363,27 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
     },
   );
 
+  router.get(
+    "/versions/:versionId/hierarchy",
+    validate({ params: versionParamsSchema }),
+    async (req, res, next) => {
+      try {
+        const { versionId } = versionParamsSchema.parse(req.validated?.params);
+        const hierarchy = await getCurriculumVersionHierarchy(
+          deps.db,
+          requireSession(req).sub,
+          versionId,
+        );
+        res.status(200).json(curriculumVersionHierarchyResponseSchema.parse(hierarchy));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   router.patch(
     "/versions/:versionId/corrections",
+    jsonBody,
     validate({ params: versionParamsSchema, body: curriculumCorrectionSchema }),
     async (req, res, next) => {
       try {
@@ -394,6 +421,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/issues/:issueId/resolve",
+    jsonBody,
     validate({ params: issueParamsSchema, body: issueResolutionRequestSchema }),
     async (req, res, next) => {
       try {
@@ -415,6 +443,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/versions/:versionId/approve",
+    jsonBody,
     validate({ params: versionParamsSchema, body: curriculumApprovalRequestSchema }),
     async (req, res, next) => {
       try {
@@ -579,12 +608,13 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/re-review-flags/:flagId/resolve",
+    jsonBody,
     validate({ params: flagParamsSchema, body: resolveReReviewFlagRequestSchema }),
     async (req, res, next) => {
       try {
-        const { flagId } = req.validated?.params as { flagId: string };
-        const { resolutionNote } = req.validated?.body as { resolutionNote: string };
-        const flag = await resolveStructuralReReviewFlag(deps.db, {
+        const { flagId } = flagParamsSchema.parse(req.validated?.params);
+        const { resolutionNote } = resolveReReviewFlagRequestSchema.parse(req.validated?.body);
+        const flag = await resolveReReviewFlag(deps.db, {
           flagId,
           actorId: requireSession(req).sub,
           resolutionNote,
@@ -618,6 +648,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/subjects/:subjectId/amendments",
+    jsonBody,
     validate({ params: subjectParamsSchema, body: amendmentCreateRequestSchema }),
     async (req, res, next) => {
       try {
@@ -638,6 +669,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.patch(
     "/amendments/:amendmentId",
+    jsonBody,
     validate({ params: amendmentParamsSchema, body: amendmentUpdateDraftRequestSchema }),
     async (req, res, next) => {
       try {
@@ -658,6 +690,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/amendments/:amendmentId/versions",
+    jsonBody,
     validate({ params: amendmentParamsSchema, body: amendmentNewVersionRequestSchema }),
     async (req, res, next) => {
       try {
@@ -678,6 +711,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/amendments/:amendmentId/submit",
+    jsonBody,
     validate({ params: amendmentParamsSchema }),
     async (req, res, next) => {
       try {
@@ -696,6 +730,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/amendments/:amendmentId/approve",
+    jsonBody,
     validate({ params: amendmentParamsSchema, body: amendmentApproveRequestSchema }),
     async (req, res, next) => {
       try {
@@ -716,6 +751,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/amendments/:amendmentId/reject",
+    jsonBody,
     validate({ params: amendmentParamsSchema, body: amendmentRejectRequestSchema }),
     async (req, res, next) => {
       try {
@@ -736,6 +772,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/amendments/:amendmentId/compatibility",
+    jsonBody,
     validate({ params: amendmentParamsSchema, body: amendmentConfirmCompatibilityRequestSchema }),
     async (req, res, next) => {
       try {
@@ -756,6 +793,7 @@ export function makeCurriculumRouter(deps: AppDeps): Router {
 
   router.post(
     "/amendments/:amendmentId/compatibility/:compatibilityId/revoke",
+    jsonBody,
     validate({
       params: compatibilityParamsSchema,
       body: amendmentRevokeCompatibilityRequestSchema,

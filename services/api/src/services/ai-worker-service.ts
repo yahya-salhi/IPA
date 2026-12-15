@@ -25,27 +25,59 @@ import {
   type AuthorizedSourceMetadata,
   type KnownSourceVersionOwner,
 } from "../domain/citation-verifier.js";
-import type { ApiEnv } from "../env.js";
+import type { WorkerConfigEnv } from "../env.js";
 import {
   AiEngineRequestError,
+  supportsPlanWorkflow,
   type AiEngineClient,
   type EngineAuthorizedSource,
   type EngineExecuteWorkflowInput,
+  type PlanWorkflowEngineClient,
 } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
 import type { SourceParser } from "../ports/source-parser.js";
 import { reapOrphanedManifestLeases } from "../repositories/source-index-repository.js";
 import { evaluateEffectiveAiAvailability, readRuntimeToggle } from "./ai-status-service.js";
 import { logAuditEvent } from "./audit-service.js";
+import { executePedagogicalPlanJob } from "./plan-worker-pipeline.js";
 import { executeSourceIndexRebuild } from "./source-indexing-service.js";
 
 export interface AiWorkerDeps {
-  env: ApiEnv;
+  env: WorkerConfigEnv;
   db: Db;
   logger: Logger;
   parser?: SourceParser;
   aiEngineClient: AiEngineClient;
   aiQueue: AiRunQueue;
+}
+
+/**
+ * Worker dependencies for processes that execute `pedagogical_plan_generation` (Ticket 08).
+ * Production worker wiring and the plan pipeline require this type statically; the base
+ * {@link AiWorkerDeps} stays valid for consumers that never run the plan workflow.
+ */
+export interface PlanCapableAiWorkerDeps extends AiWorkerDeps {
+  aiEngineClient: PlanWorkflowEngineClient;
+}
+
+/**
+ * Fail-closed narrowing for the DB-driven dispatch in {@link processAiRunJob}: the run's
+ * workflow is persisted data, so plan capability cannot be proven at compile time there.
+ * Never substitutes, stubs, or skips the capability.
+ */
+export function requirePlanCapableWorkerDeps<TDeps extends { aiEngineClient: AiEngineClient }>(
+  deps: TDeps,
+): Omit<TDeps, "aiEngineClient"> & { aiEngineClient: PlanWorkflowEngineClient } {
+  const client = deps.aiEngineClient;
+  if (!supportsPlanWorkflow(client)) {
+    throw new AiEngineRequestError(
+      "PLAN_WORKFLOW_UNSUPPORTED",
+      "Le client du moteur IA de ce travailleur ne prend pas en charge le workflow de plan pédagogique.",
+      500,
+      false,
+    );
+  }
+  return { ...deps, aiEngineClient: client };
 }
 
 export interface OutboxPublishHooks {
@@ -57,6 +89,10 @@ export interface ProcessJobHooks {
   afterClaim?: (info: { jobId: string; leaseToken: string }) => Promise<void>;
   afterCheckpointCommitted?: (checkpointKey: string) => Promise<void>;
   beforeFinalCommit?: (info: { jobId: string; leaseToken: string }) => Promise<void>;
+  /** Ticket 08 optional hook invoked after repairable generate result, before H1-A pre-claim check. */
+  beforeRepairClaimCheck?: () => Promise<void>;
+  /** Ticket 08 optional hook invoked after schema_repair_claimed commits, before H1-T3 sequential final check. */
+  afterRepairClaimCommitted?: () => Promise<void>;
 }
 
 export interface ProcessJobOutcome {
@@ -707,6 +743,24 @@ export async function processAiRunJob(
     await input.hooks.afterClaim({ jobId: claimed.jobId, leaseToken });
   }
 
+  // Ticket 08: Delegate `pedagogical_plan_generation` BEFORE the generic post-claim Kill Switch
+  // deferral so a redelivered job holding `schema_repair_claimed` without CP #3 terminates
+  // deterministically under ADR-05 §4.3 instead of being deferred as an ordinary Kill Switch pause.
+  if (claimed.run.workflow === "pedagogical_plan_generation") {
+    return executePedagogicalPlanJob(requirePlanCapableWorkerDeps(deps), {
+      claimed,
+      retryEpoch: input.retryEpoch,
+      leaseToken,
+      hooks: input.hooks,
+      shared: {
+        isAiEffectivelyEnabled,
+        releaseLeaseForAiDisabled,
+        buildBullMqJobId,
+        renewLease,
+      },
+    });
+  }
+
   // Re-check Kill Switch right after claim before invoking Python (covers claim-time race).
   if (!(await isAiEffectivelyEnabled(deps))) {
     const released = await releaseLeaseForAiDisabled(deps.db, {
@@ -1035,6 +1089,10 @@ export async function processAiRunJob(
   ]);
 
   const latestCheckpoint = latestCheckpoints[0] ?? null;
+
+  if (claimed.run.workflow !== "source_grounding_check") {
+    throw new Error(`Unsupported workflow in source_grounding_check path: ${claimed.run.workflow}`);
+  }
 
   const executeInput: EngineExecuteWorkflowInput = {
     run_id: claimed.run.id,

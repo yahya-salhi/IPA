@@ -5,4 +5,5 @@ export const aiRunsKeys = {
   status: () => [...aiRunsKeys.all, "status"] as const,
   list: (filters: Partial<AiRunListQuery>) => [...aiRunsKeys.all, "list", filters] as const,
   detail: (runId: string) => [...aiRunsKeys.all, "detail", runId] as const,
+  retrievalStatus: (subjectId: string) => [...aiRunsKeys.all, "retrieval-status", subjectId] as const,
 };

@@ -232,7 +232,7 @@ export function ApprovalStep({
               disabled={!approvable || isApproving}
               value={note}
               onChange={(event) => setNote(event.target.value)}
-              placeholder="Ex. : Conforme au PDM en vigueur après vérification des heures."
+              placeholder="Ex. : Conforme au Programme d'études en vigueur après vérification des heures."
               className="w-full rounded-md border border-border bg-surface px-3 py-2 text-xs text-text-primary placeholder:text-text-muted outline-none focus:border-transparent focus:ring-2 focus:ring-primary-cobalt disabled:bg-surface-secondary"
             />
           </div>

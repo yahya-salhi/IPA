@@ -6,8 +6,11 @@ export const curriculumKeys = {
     [...curriculumKeys.all, "source-versions", sourceId] as const,
   versions: (subjectId: string) => [...curriculumKeys.subject(subjectId), "versions"] as const,
   version: (versionId: string) => [...curriculumKeys.all, "version", versionId] as const,
+  hierarchy: (versionId: string) => [...curriculumKeys.all, "hierarchy", versionId] as const,
   amendments: (subjectId: string, curriculumVersionId?: string) =>
     [...curriculumKeys.subject(subjectId), "amendments", curriculumVersionId ?? "active"] as const,
+  reReviewFlagsRoot: (subjectId: string) =>
+    [...curriculumKeys.subject(subjectId), "re-review-flags"] as const,
   reReviewFlags: (subjectId: string, toVersionId?: string, status?: string) =>
     [
       ...curriculumKeys.subject(subjectId),

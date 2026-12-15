@@ -16,13 +16,19 @@ from .providers import (
     Provider,
     ProviderAuthenticationError,
     ProviderError,
+    ProviderRateLimitError,
     ProviderRegistry,
     ProviderTimeoutError,
     ProviderUnavailableError,
     UnsupportedCapabilityError,
     build_provider_registry,
 )
-from .workflows import WorkflowExecuteRequest, stream_source_grounding_check
+from .workflows import (
+    PlanWorkflowRequest,
+    WorkflowExecuteRequest,
+    stream_pedagogical_plan,
+    stream_source_grounding_check,
+)
 
 
 class EmbedRequest(BaseModel):
@@ -207,6 +213,49 @@ def create_app(
             media_type="application/x-ndjson",
         )
 
+    @api.post("/workflows/plan")
+    async def execute_plan_workflow(body: PlanWorkflowRequest) -> StreamingResponse:
+        """Executes single-pass pedagogical plan generation/repair and streams NDJSON v1.1.
+
+        Per approved Decision Q1 (Option B1), performs no per-request provider.health_check()
+        or replacement pre-stream network probe; mid-stream provider failures emit NDJSON
+        failure frames after HTTP 200 streaming has started.
+        """
+        current_settings: EngineSettings = api.state.settings
+        current_registry: ProviderRegistry | None = api.state.registry
+        if not current_settings.ai_engine_enabled or current_registry is None:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "AI_DISABLED",
+                    "message": "Le moteur IA est désactivé par la configuration serveur.",
+                },
+            )
+
+        try:
+            structured_provider = current_registry.require(ModelCapability.STRUCTURED_GENERATION)
+        except UnsupportedCapabilityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
+
+        if body.mock_scenario is not None and (
+            current_settings.ai_environment == "production" or not structured_provider.is_mock
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "MOCK_SCENARIO_FORBIDDEN",
+                    "message": "Le paramètre mock_scenario est interdit hors fournisseur simulé non-production.",
+                },
+            )
+
+        return StreamingResponse(
+            stream_pedagogical_plan(body, structured_provider),
+            media_type="application/x-ndjson",
+        )
+
     @api.post("/embeddings", response_model=EmbeddingResult)
     async def create_embeddings(body: EmbedRequest) -> EmbeddingResult:
         """Computes embeddings via the capability-bound embedding Provider with 5-tuple identity."""
@@ -237,6 +286,20 @@ def create_app(
             raise HTTPException(
                 status_code=504,
                 detail={"code": exc.code, "message": exc.public_message},
+            ) from exc
+        except ProviderRateLimitError as exc:
+            detail: dict[str, Any] = {
+                "code": exc.code,
+                "message": exc.public_message,
+            }
+            headers: dict[str, str] | None = None
+            if exc.retry_after_seconds is not None:
+                detail["retry_after_seconds"] = exc.retry_after_seconds
+                headers = {"Retry-After": str(exc.retry_after_seconds)}
+            raise HTTPException(
+                status_code=429,
+                detail=detail,
+                headers=headers,
             ) from exc
         except ProviderUnavailableError as exc:
             raise HTTPException(

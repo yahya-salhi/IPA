@@ -3,12 +3,14 @@ import {
   aiRunListResponseSchema,
   aiStatusResponseSchema,
   createAiRunResponseSchema,
+  sourceIndexStatusResponseSchema,
   type AiRunDetail,
   type AiRunListQuery,
   type AiRunListResponse,
   type AiStatusResponse,
   type CreateAiRunRequest,
   type CreateAiRunResponse,
+  type SourceIndexStatusResponse,
   type UpdateAiRuntimeToggleRequest,
 } from "@ipa/contracts";
 import { apiFetch } from "../../api/api-client";
@@ -33,6 +35,7 @@ export async function fetchAiRuns(query: Partial<AiRunListQuery> = {}): Promise<
   if (query.status) params.set("status", query.status);
   if (query.workflow) params.set("workflow", query.workflow);
   if (query.subjectId) params.set("subjectId", query.subjectId);
+  if (query.sessionTemplateId) params.set("sessionTemplateId", query.sessionTemplateId);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.offset !== undefined) params.set("offset", String(query.offset));
   const qs = params.toString();
@@ -62,5 +65,13 @@ export async function retryAiRun(runId: string): Promise<CreateAiRunResponse> {
     await apiFetch(`/api/ai/runs/${encodeURIComponent(runId)}/retry`, {
       method: "POST",
     }),
+  );
+}
+
+export async function fetchSubjectRetrievalStatus(
+  subjectId: string,
+): Promise<SourceIndexStatusResponse> {
+  return sourceIndexStatusResponseSchema.parse(
+    await apiFetch(`/api/ai/subjects/${encodeURIComponent(subjectId)}/retrieval/status`),
   );
 }
