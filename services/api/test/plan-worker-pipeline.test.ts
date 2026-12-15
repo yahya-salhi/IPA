@@ -27,10 +27,10 @@ import type { DraftSourceChunk } from "../src/domain/chunker.js";
 import type { WorkerConfigEnv } from "../src/env.js";
 import {
   AiEngineRequestError,
-  type AiEngineClient,
   type EngineExecuteWorkflowInput,
   type EngineHealthSnapshot,
   type EnginePlanWorkflowInput,
+  type PlanWorkflowEngineClient,
 } from "../src/ports/ai-engine-client.js";
 import type { AiRunQueue, EnqueueAiJobInput } from "../src/ports/ai-queue.js";
 import {
@@ -40,7 +40,7 @@ import {
 } from "../src/repositories/source-index-repository.js";
 import {
   processAiRunJob,
-  type AiWorkerDeps,
+  type PlanCapableAiWorkerDeps,
   type ProcessJobHooks,
 } from "../src/services/ai-worker-service.js";
 import {
@@ -998,9 +998,9 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
   }
 
   function makeWorkerDeps(
-    aiEngineClient: AiEngineClient,
+    aiEngineClient: PlanWorkflowEngineClient,
     envOverride?: Partial<WorkerConfigEnv>,
-  ): AiWorkerDeps {
+  ): PlanCapableAiWorkerDeps {
     return {
       env: { ...workerEnv, ...envOverride },
       db: dbs.workerDb,
@@ -1016,14 +1016,14 @@ describe("Ticket 08 — Slice 4A.3: Pedagogical Plan Worker Pipeline (9 Mock Sce
     zeroResourcesTheoretical?: boolean;
     brokenMethodId?: boolean;
   }): {
-    client: AiEngineClient;
+    client: PlanWorkflowEngineClient;
     embedCalls: number[];
     planCalls: EnginePlanWorkflowInput[];
   } {
     const embedCalls: number[] = [];
     const planCalls: EnginePlanWorkflowInput[] = [];
 
-    const client: AiEngineClient = {
+    const client: PlanWorkflowEngineClient = {
       async getHealth(): Promise<EngineHealthSnapshot> {
         return {
           reachable: true,

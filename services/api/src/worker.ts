@@ -9,6 +9,7 @@ import {
   processAiRunJob,
   publishPendingOutboxBatch,
   reapExpiredLeases,
+  type PlanCapableAiWorkerDeps,
 } from "./services/ai-worker-service.js";
 
 const env = loadWorkerEnv();
@@ -29,7 +30,16 @@ try {
 const parser = createHttpSourceParser(env.AI_ENGINE_URL, env.AI_ENGINE_TIMEOUT_MS);
 const aiEngineClient = createHttpAiEngineClient(env.AI_ENGINE_URL, env.AI_RUN_TIMEOUT_MS);
 const aiQueue = createBullMqQueue(env.REDIS_URL);
-const workerDeps = { env, db, logger, parser, aiEngineClient, aiQueue };
+// Production worker executes every workflow, including `pedagogical_plan_generation`:
+// statically require the plan-capable AI Engine client (Ticket 08, ADR-10 D9 Clarification 4).
+const workerDeps: PlanCapableAiWorkerDeps = {
+  env,
+  db,
+  logger,
+  parser,
+  aiEngineClient,
+  aiQueue,
+};
 const workerId = `ipa-worker-${process.pid}`;
 
 const workerRedis = createRedisClient(env.REDIS_URL);

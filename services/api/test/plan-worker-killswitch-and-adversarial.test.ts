@@ -26,10 +26,10 @@ import type { DraftSourceChunk } from "../src/domain/chunker.js";
 import type { WorkerConfigEnv } from "../src/env.js";
 import {
   AiEngineRequestError,
-  type AiEngineClient,
   type EngineExecuteWorkflowInput,
   type EngineHealthSnapshot,
   type EnginePlanWorkflowInput,
+  type PlanWorkflowEngineClient,
 } from "../src/ports/ai-engine-client.js";
 import type { AiRunQueue, EnqueueAiJobInput } from "../src/ports/ai-queue.js";
 import {
@@ -41,7 +41,7 @@ import {
   processAiRunJob,
   publishPendingOutboxBatch,
   reapExpiredLeases,
-  type AiWorkerDeps,
+  type PlanCapableAiWorkerDeps,
   type ProcessJobHooks,
 } from "../src/services/ai-worker-service.js";
 import { computePlanRetryDelaySeconds } from "../src/services/plan-worker-pipeline.js";
@@ -470,7 +470,7 @@ describe("Ticket 08 — Slice 4A.3 Mandatory Matrices: H1-A (H1-T1..H1-T7 & H1-T
     runId: string,
     jobId: string,
     before: OutboxSnapshot,
-    deps: AiWorkerDeps,
+    deps: PlanCapableAiWorkerDeps,
     queue: MemoryQueue,
   ): Promise<void> {
     const after = await takeOutboxSnapshot(jobId);
@@ -977,7 +977,7 @@ describe("Ticket 08 — Slice 4A.3 Mandatory Matrices: H1-A (H1-T1..H1-T7 & H1-T
     onHealth?: () => Promise<EngineHealthSnapshot>;
     onPlan?: (input: EnginePlanWorkflowInput) => AsyncIterable<NdjsonStreamFrameV11>;
   }): {
-    client: AiEngineClient;
+    client: PlanWorkflowEngineClient;
     healthCalls: number[];
     embedCalls: number[];
     planCalls: EnginePlanWorkflowInput[];
@@ -986,7 +986,7 @@ describe("Ticket 08 — Slice 4A.3 Mandatory Matrices: H1-A (H1-T1..H1-T7 & H1-T
     const embedCalls: number[] = [];
     const planCalls: EnginePlanWorkflowInput[] = [];
 
-    const client: AiEngineClient = {
+    const client: PlanWorkflowEngineClient = {
       async getHealth(): Promise<EngineHealthSnapshot> {
         healthCalls.push(Date.now());
         if (handlers?.onHealth) {
@@ -1031,14 +1031,14 @@ describe("Ticket 08 — Slice 4A.3 Mandatory Matrices: H1-A (H1-T1..H1-T7 & H1-T
   }
 
   function makeDeps(
-    client: AiEngineClient,
+    client: PlanWorkflowEngineClient,
     options?: {
       envOverride?: Partial<WorkerConfigEnv>;
       db?: Db;
-      logger?: AiWorkerDeps["logger"];
+      logger?: PlanCapableAiWorkerDeps["logger"];
       queue?: MemoryQueue;
     },
-  ): AiWorkerDeps {
+  ): PlanCapableAiWorkerDeps {
     return {
       env: { ...workerEnv, ...(options?.envOverride ?? {}) },
       db: options?.db ?? dbs.workerDb,
@@ -1421,7 +1421,7 @@ describe("Ticket 08 — Slice 4A.3 Mandatory Matrices: H1-A (H1-T1..H1-T7 & H1-T
         },
       };
 
-      const deps: AiWorkerDeps = {
+      const deps: PlanCapableAiWorkerDeps = {
         env: mutableEnv,
         db: dbs.workerDb,
         logger: silentLogger,

@@ -8,10 +8,10 @@ import {
 } from "@ipa/contracts";
 import {
   AiEngineRequestError,
-  type AiEngineClient,
   type EngineExecuteWorkflowInput,
   type EngineHealthSnapshot,
   type EnginePlanWorkflowInput,
+  type PlanWorkflowEngineClient,
 } from "../ports/ai-engine-client.js";
 
 const DELAY_SECONDS_RE = /^[0-9]+$/;
@@ -401,7 +401,7 @@ function parseEngineHealth(body: unknown): EngineHealthSnapshot {
 export function createHttpAiEngineClient(
   baseUrl: string,
   defaultTimeoutMs: number,
-): AiEngineClient {
+): PlanWorkflowEngineClient {
   const normalizedBase = baseUrl.replace(/\/+$/, "");
 
   return {

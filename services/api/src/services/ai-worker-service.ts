@@ -28,9 +28,11 @@ import {
 import type { WorkerConfigEnv } from "../env.js";
 import {
   AiEngineRequestError,
+  supportsPlanWorkflow,
   type AiEngineClient,
   type EngineAuthorizedSource,
   type EngineExecuteWorkflowInput,
+  type PlanWorkflowEngineClient,
 } from "../ports/ai-engine-client.js";
 import type { AiRunQueue } from "../ports/ai-queue.js";
 import type { SourceParser } from "../ports/source-parser.js";
@@ -47,6 +49,35 @@ export interface AiWorkerDeps {
   parser?: SourceParser;
   aiEngineClient: AiEngineClient;
   aiQueue: AiRunQueue;
+}
+
+/**
+ * Worker dependencies for processes that execute `pedagogical_plan_generation` (Ticket 08).
+ * Production worker wiring and the plan pipeline require this type statically; the base
+ * {@link AiWorkerDeps} stays valid for consumers that never run the plan workflow.
+ */
+export interface PlanCapableAiWorkerDeps extends AiWorkerDeps {
+  aiEngineClient: PlanWorkflowEngineClient;
+}
+
+/**
+ * Fail-closed narrowing for the DB-driven dispatch in {@link processAiRunJob}: the run's
+ * workflow is persisted data, so plan capability cannot be proven at compile time there.
+ * Never substitutes, stubs, or skips the capability.
+ */
+export function requirePlanCapableWorkerDeps<TDeps extends { aiEngineClient: AiEngineClient }>(
+  deps: TDeps,
+): Omit<TDeps, "aiEngineClient"> & { aiEngineClient: PlanWorkflowEngineClient } {
+  const client = deps.aiEngineClient;
+  if (!supportsPlanWorkflow(client)) {
+    throw new AiEngineRequestError(
+      "PLAN_WORKFLOW_UNSUPPORTED",
+      "Le client du moteur IA de ce travailleur ne prend pas en charge le workflow de plan pédagogique.",
+      500,
+      false,
+    );
+  }
+  return { ...deps, aiEngineClient: client };
 }
 
 export interface OutboxPublishHooks {
@@ -716,7 +747,7 @@ export async function processAiRunJob(
   // deferral so a redelivered job holding `schema_repair_claimed` without CP #3 terminates
   // deterministically under ADR-05 §4.3 instead of being deferred as an ordinary Kill Switch pause.
   if (claimed.run.workflow === "pedagogical_plan_generation") {
-    return executePedagogicalPlanJob(deps, {
+    return executePedagogicalPlanJob(requirePlanCapableWorkerDeps(deps), {
       claimed,
       retryEpoch: input.retryEpoch,
       leaseToken,

@@ -1,17 +1,26 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import type { NdjsonStreamFrame, NdjsonStreamFrameV11 } from "@ipa/contracts";
 import {
   AiEngineRequestError,
+  supportsPlanWorkflow,
+  type AiEngineClient,
   type EngineExecuteWorkflowInput,
   type EnginePlanWorkflowInput,
+  type PlanWorkflowEngineClient,
 } from "../src/ports/ai-engine-client.js";
 import {
   createHttpAiEngineClient,
   parseRetryAfterHeader,
 } from "../src/services/ai-engine-client-http.js";
+import {
+  requirePlanCapableWorkerDeps,
+  type AiWorkerDeps,
+  type PlanCapableAiWorkerDeps,
+} from "../src/services/ai-worker-service.js";
+import { executePedagogicalPlanJob } from "../src/services/plan-worker-pipeline.js";
 
 const REF_NOW_MS = Date.UTC(2026, 5, 1, 12, 0, 0); // 2026-06-01T12:00:00Z (Monday)
 
@@ -948,5 +957,79 @@ describe("createHttpAiEngineClient — HTTP 429, Retry-After & executePlanWorkfl
         expect(captured.retryAfterSeconds).toBeLessThanOrEqual(95);
       }
     }
+  });
+});
+
+describe("H2 — Interface Segregation: AiEngineClient vs PlanWorkflowEngineClient", () => {
+  it("allows base AiEngineClient without executePlanWorkflow and fails closed in requirePlanCapableWorkerDeps", () => {
+    const baseClient: AiEngineClient = {
+      async getHealth() {
+        return {
+          reachable: true,
+          aiEngineEnabled: true,
+          providerHealth: {
+            status: "healthy",
+            provider: "mock",
+            model: "mock-v1",
+            isMock: true,
+            runtimeVersion: "1.0",
+            detail: "OK",
+          },
+        };
+      },
+      async embedTexts() {
+        return {
+          provider: "mock",
+          model: "mock-embed",
+          model_digest: "digest-1",
+          dimensions: 1,
+          is_mock: true,
+          vectors: [[1]],
+        };
+      },
+      async *executeWorkflow(_input: EngineExecuteWorkflowInput): AsyncIterable<NdjsonStreamFrame> {
+        // Base Ticket 06/07 workflow only.
+      },
+    };
+
+    expect(supportsPlanWorkflow(baseClient)).toBe(false);
+    expect("executePlanWorkflow" in baseClient).toBe(false);
+
+    let caught: unknown;
+    try {
+      requirePlanCapableWorkerDeps({ aiEngineClient: baseClient });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AiEngineRequestError);
+    if (caught instanceof AiEngineRequestError) {
+      expect(caught.code).toBe("PLAN_WORKFLOW_UNSUPPORTED");
+      expect(caught.status).toBe(500);
+      expect(caught.retryable).toBe(false);
+    }
+  });
+
+  it("statically types createHttpAiEngineClient as PlanWorkflowEngineClient and executePedagogicalPlanJob as requiring PlanCapableAiWorkerDeps", () => {
+    const httpClient: PlanWorkflowEngineClient = createHttpAiEngineClient("http://127.0.0.1:8000", 5_000);
+    expect(supportsPlanWorkflow(httpClient)).toBe(true);
+    expect(typeof httpClient.executePlanWorkflow).toBe("function");
+
+    // Static contract assertions (compile-time verified)
+    expectTypeOf(createHttpAiEngineClient).returns.toEqualTypeOf<PlanWorkflowEngineClient>();
+    expectTypeOf<PlanWorkflowEngineClient>().toMatchTypeOf<AiEngineClient>();
+    expectTypeOf(executePedagogicalPlanJob)
+      .parameter(0)
+      .toEqualTypeOf<PlanCapableAiWorkerDeps>();
+
+    // Negative compile-time proof: base AiWorkerDeps is NOT assignable to executePedagogicalPlanJob
+    const compileTimeRejectionCheck = (baseDeps: AiWorkerDeps, input: Parameters<typeof executePedagogicalPlanJob>[1]) => {
+      // @ts-expect-error executePedagogicalPlanJob requires PlanCapableAiWorkerDeps, not base AiWorkerDeps
+      return executePedagogicalPlanJob(baseDeps, input);
+    };
+    expect(typeof compileTimeRejectionCheck).toBe("function");
+
+    const narrowed = requirePlanCapableWorkerDeps({ aiEngineClient: httpClient });
+    expect(narrowed.aiEngineClient).toBe(httpClient);
+    expectTypeOf(narrowed.aiEngineClient).toEqualTypeOf<PlanWorkflowEngineClient>();
   });
 });

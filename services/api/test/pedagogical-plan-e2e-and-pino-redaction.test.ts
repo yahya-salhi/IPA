@@ -38,8 +38,8 @@ import type { WorkerConfigEnv } from "../src/env.js";
 import { createAppLogger } from "../src/http/logger.js";
 import type { SessionClaims } from "../src/http/session.js";
 import type {
-  AiEngineClient,
   EnginePlanWorkflowInput,
+  PlanWorkflowEngineClient,
 } from "../src/ports/ai-engine-client.js";
 import type { AiRunQueue, EnqueueAiJobInput } from "../src/ports/ai-queue.js";
 import {
@@ -184,7 +184,7 @@ function buildE2eProposal(input: {
  */
 function createOfflineE2eAiEngineClient(options?: {
   planTitleSuffix?: () => string;
-}): AiEngineClient {
+}): PlanWorkflowEngineClient {
   return {
     getHealth: async () => ({
       reachable: true,

@@ -170,6 +170,14 @@ export class AiEngineRequestError extends Error {
   }
 }
 
+/**
+ * Base AI Engine client contract (Tickets 06/07): health, embeddings, and the
+ * `source_grounding_check` NDJSON workflow. Consumers that only need these
+ * operations (status, retrieval, indexing, routes) depend on this interface only.
+ *
+ * Ticket 08 workflows live on {@link PlanWorkflowEngineClient} so adding a
+ * workflow capability never changes this contract (ADR-10 Decision 9, Clarification 4).
+ */
 export interface AiEngineClient {
   getHealth(): Promise<EngineHealthSnapshot>;
   embedTexts(
@@ -180,8 +188,28 @@ export interface AiEngineClient {
     input: EngineExecuteWorkflowInput,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): AsyncIterable<NdjsonStreamFrame>;
+}
+
+/**
+ * Capability extension (Ticket 08): clients able to stream the
+ * `pedagogical_plan_generation` NDJSON `"1.1"` workflow.
+ *
+ * Required explicitly by the plan worker pipeline and by production worker wiring.
+ */
+export interface PlanWorkflowEngineClient extends AiEngineClient {
   executePlanWorkflow(
     input: EnginePlanWorkflowInput,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): AsyncIterable<NdjsonStreamFrameV11>;
+}
+
+/**
+ * Narrows a base client to {@link PlanWorkflowEngineClient}.
+ *
+ * Only needed where the workflow is DB-driven (the worker dispatches on the persisted
+ * `ai_runs.workflow` value, which cannot be known statically). It never fabricates or
+ * substitutes a capability: callers must fail closed when it returns `false`.
+ */
+export function supportsPlanWorkflow(client: AiEngineClient): client is PlanWorkflowEngineClient {
+  return "executePlanWorkflow" in client && typeof client.executePlanWorkflow === "function";
 }

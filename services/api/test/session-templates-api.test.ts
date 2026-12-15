@@ -283,9 +283,6 @@ function createFakeAiDeps(options?: {
     executeWorkflow: async function* () {
       throw new Error("executeWorkflow not expected in API route test");
     },
-    executePlanWorkflow: async function* () {
-      throw new Error("executePlanWorkflow not expected in API route test");
-    },
   };
   const aiQueue: AiRunQueue = {
     enqueue: async () => undefined,

@@ -57,7 +57,12 @@ import {
   type EnginePlanWorkflowInput,
 } from "../ports/ai-engine-client.js";
 import { checkSequentialPlanRepairAvailability } from "./ai-status-service.js";
-import type { AiWorkerDeps, ProcessJobHooks, ProcessJobOutcome } from "./ai-worker-service.js";
+import type {
+  AiWorkerDeps,
+  PlanCapableAiWorkerDeps,
+  ProcessJobHooks,
+  ProcessJobOutcome,
+} from "./ai-worker-service.js";
 import { logAuditEvent } from "./audit-service.js";
 import {
   Stage1SourceNotFoundError,
@@ -1051,7 +1056,7 @@ type EnginePassOutcome =
  * under fenced lease verification, and handles post-CP #3 Kill Switch deferral (H1-T3g).
  */
 async function runEnginePlanPass(
-  deps: AiWorkerDeps,
+  deps: PlanCapableAiWorkerDeps,
   params: {
     claimed: ClaimedPlanJob;
     retryEpoch: number;
@@ -1504,7 +1509,7 @@ function mapStage5CategoryBSqlState(sqlState: string): {
  * Runs strictly under the least-privilege `ipa_worker` PostgreSQL role.
  */
 export async function executePedagogicalPlanJob(
-  deps: AiWorkerDeps,
+  deps: PlanCapableAiWorkerDeps,
   input: ExecutePedagogicalPlanJobInput,
 ): Promise<ProcessJobOutcome> {
   const { claimed, retryEpoch, leaseToken, hooks, shared } = input;
