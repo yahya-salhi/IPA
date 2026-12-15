@@ -1354,8 +1354,20 @@ describe("Slice 4B.4 — Full E2E Plan Generation, Layer A/B Immutability, Regen
     });
     const directLogger = createAppLogger("info", directStream);
 
+    const fakeMigrationUrl =
+      "postgresql://ipa_owner:TopSecretMigrationPass111@pg-internal:5432/ipa_prod";
+    const fakeApiDbUrl = "postgresql://ipa_api:TopSecretApiDbPass222@pg-internal:5432/ipa_prod";
+    const fakeWorkerDbUrl =
+      "postgresql://ipa_worker:TopSecretWorkerDbPass333@pg-internal:5432/ipa_prod";
+    const fakePgApiPass = "TopSecretPgApiRolePass444!";
+    const fakePgWorkerPass = "TopSecretPgWorkerRolePass555!";
+    const fakeRedisUrl = "redis://:TopSecretRedisPass666@redis-internal:6379";
+    const fakeSetCookie = "ipa_session=TopSecretSetCookieToken777; HttpOnly; Path=/";
+
     const innerCause = Object.assign(
-      new Error(`Upstream failed using key ${fakeApiKey} and db ${fakeDbUrl} with ${fakeBearer}`),
+      new Error(
+        `Upstream failed using key ${fakeApiKey}, db ${fakeDbUrl}, POSTGRES_WORKER_PASSWORD=${fakePgWorkerPass}, and ${fakeBearer}`,
+      ),
       {
         rawHeaders: {
           authorization: fakeBearer,
@@ -1364,7 +1376,10 @@ describe("Slice 4B.4 — Full E2E Plan Generation, Layer A/B Immutability, Regen
       },
     );
     const outerErr = Object.assign(
-      new Error(`Plan error carrying ${fakeApiKey} and ${fakeDbUrl}`, { cause: innerCause }),
+      new Error(
+        `Plan error carrying ${fakeApiKey}, MIGRATION_DATABASE_URL=${fakeMigrationUrl}, and POSTGRES_API_PASSWORD=${fakePgApiPass}`,
+        { cause: innerCause },
+      ),
       {
         logContext: {
           secretPayload: "SECRET_LOG_CONTEXT_MUST_NOT_BE_SERIALIZED",
@@ -1375,15 +1390,39 @@ describe("Slice 4B.4 — Full E2E Plan Generation, Layer A/B Immutability, Regen
     directLogger.error(
       {
         err: outerErr,
+        diagnosticCode: "E2E_PINO_DIAG_OK",
         authorization: fakeBearer,
         cookie: cookieA,
         apiKey: fakeApiKey,
         DATABASE_URL: fakeDbUrl,
+        MIGRATION_DATABASE_URL: fakeMigrationUrl,
+        API_DATABASE_URL: fakeApiDbUrl,
+        WORKER_DATABASE_URL: fakeWorkerDbUrl,
+        POSTGRES_API_PASSWORD: fakePgApiPass,
+        POSTGRES_WORKER_PASSWORD: fakePgWorkerPass,
+        REDIS_URL: fakeRedisUrl,
+        OPENROUTER_API_KEY: fakeApiKey,
         SESSION_SECRET: fakeSessionSecret,
+        nestedEnv: {
+          MIGRATION_DATABASE_URL: fakeMigrationUrl,
+          POSTGRES_API_PASSWORD: fakePgApiPass,
+          deep: {
+            POSTGRES_WORKER_PASSWORD: fakePgWorkerPass,
+            REDIS_URL: fakeRedisUrl,
+            visibleKey: "nested-diag-visible",
+          },
+        },
         req: {
           headers: {
             cookie: cookieA,
             authorization: fakeBearer,
+          },
+        },
+        res: {
+          statusCode: 500,
+          headers: {
+            "set-cookie": [fakeSetCookie],
+            "content-type": "application/json",
           },
         },
       },
@@ -1414,15 +1453,39 @@ describe("Slice 4B.4 — Full E2E Plan Generation, Layer A/B Immutability, Regen
     // Verify direct Pino structured error line redacted all paths AND scrubbed Error/cause strings.
     const directLine = directLines[0]!;
     const directLogLineSchema = z.object({
+      diagnosticCode: z.string(),
       authorization: z.string(),
       cookie: z.string(),
       apiKey: z.string(),
       DATABASE_URL: z.string(),
+      MIGRATION_DATABASE_URL: z.string(),
+      API_DATABASE_URL: z.string(),
+      WORKER_DATABASE_URL: z.string(),
+      POSTGRES_API_PASSWORD: z.string(),
+      POSTGRES_WORKER_PASSWORD: z.string(),
+      REDIS_URL: z.string(),
+      OPENROUTER_API_KEY: z.string(),
       SESSION_SECRET: z.string(),
+      nestedEnv: z.object({
+        MIGRATION_DATABASE_URL: z.string(),
+        POSTGRES_API_PASSWORD: z.string(),
+        deep: z.object({
+          POSTGRES_WORKER_PASSWORD: z.string(),
+          REDIS_URL: z.string(),
+          visibleKey: z.string(),
+        }),
+      }),
       req: z.object({
         headers: z.object({
           cookie: z.string(),
           authorization: z.string(),
+        }),
+      }),
+      res: z.object({
+        statusCode: z.number(),
+        headers: z.object({
+          "set-cookie": z.string(),
+          "content-type": z.string(),
         }),
       }),
     });
@@ -1431,12 +1494,37 @@ describe("Slice 4B.4 — Full E2E Plan Generation, Layer A/B Immutability, Regen
     expect(parsedDirect.cookie).toBe("[REDACTED]");
     expect(parsedDirect.apiKey).toBe("[REDACTED]");
     expect(parsedDirect.DATABASE_URL).toBe("[REDACTED]");
+    expect(parsedDirect.MIGRATION_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsedDirect.API_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsedDirect.WORKER_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsedDirect.POSTGRES_API_PASSWORD).toBe("[REDACTED]");
+    expect(parsedDirect.POSTGRES_WORKER_PASSWORD).toBe("[REDACTED]");
+    expect(parsedDirect.REDIS_URL).toBe("[REDACTED]");
+    expect(parsedDirect.OPENROUTER_API_KEY).toBe("[REDACTED]");
     expect(parsedDirect.SESSION_SECRET).toBe("[REDACTED]");
+    expect(parsedDirect.nestedEnv.MIGRATION_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsedDirect.nestedEnv.POSTGRES_API_PASSWORD).toBe("[REDACTED]");
+    expect(parsedDirect.nestedEnv.deep.POSTGRES_WORKER_PASSWORD).toBe("[REDACTED]");
+    expect(parsedDirect.nestedEnv.deep.REDIS_URL).toBe("[REDACTED]");
     expect(parsedDirect.req.headers.cookie).toBe("[REDACTED]");
     expect(parsedDirect.req.headers.authorization).toBe("[REDACTED]");
+    expect(parsedDirect.res.headers["set-cookie"]).toBe("[REDACTED]");
+
+    // Negative assertions: non-secret diagnostic values remain visible
+    expect(parsedDirect.diagnosticCode).toBe("E2E_PINO_DIAG_OK");
+    expect(parsedDirect.nestedEnv.deep.visibleKey).toBe("nested-diag-visible");
+    expect(parsedDirect.res.statusCode).toBe(500);
+    expect(parsedDirect.res.headers["content-type"]).toBe("application/json");
 
     expect(directLine).not.toContain(fakeApiKey);
     expect(directLine).not.toContain("TopSecretDbPass987");
+    expect(directLine).not.toContain("TopSecretMigrationPass111");
+    expect(directLine).not.toContain("TopSecretApiDbPass222");
+    expect(directLine).not.toContain("TopSecretWorkerDbPass333");
+    expect(directLine).not.toContain(fakePgApiPass);
+    expect(directLine).not.toContain(fakePgWorkerPass);
+    expect(directLine).not.toContain("TopSecretRedisPass666");
+    expect(directLine).not.toContain("TopSecretSetCookieToken777");
     expect(directLine).not.toContain(fakeSessionSecret);
     expect(directLine).not.toContain(cookieTokenA);
     expect(directLine).not.toContain("superSecretJwtPayload");

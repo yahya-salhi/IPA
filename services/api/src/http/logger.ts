@@ -5,12 +5,8 @@ const MAX_ERROR_MESSAGE_LENGTH = 500;
 const MAX_CAUSE_MESSAGE_LENGTH = 200;
 const MAX_STACK_LINES = 8;
 
-/**
- * Expanded Pino redaction paths (ADR-09 Decision 3 §3.7).
- * Covers cookies, auth headers, credentials, tokens, API keys, secrets, DB URLs,
- * and raw provider HTTP payloads across top-level and nested objects.
- */
-export const PINO_REDACT_PATHS: string[] = [
+const REDACTED_LEAF_KEYS: readonly string[] = [
+  // Generic credential & header fields
   "password",
   "passwordHash",
   "token",
@@ -18,49 +14,95 @@ export const PINO_REDACT_PATHS: string[] = [
   "api_key",
   "secret",
   "authorization",
+  "Authorization",
   "cookie",
+  "Cookie",
+  "setCookie",
   "databaseUrl",
+  "redisUrl",
+  // Database, Redis, session & seed secrets (env.ts / .env.example)
   "DATABASE_URL",
+  "MIGRATION_DATABASE_URL",
   "API_DATABASE_URL",
   "WORKER_DATABASE_URL",
-  "MIGRATE_DATABASE_URL",
+  "POSTGRES_PASSWORD",
+  "POSTGRES_API_PASSWORD",
+  "POSTGRES_WORKER_PASSWORD",
+  "SEED_FORMATEUR_PASSWORD",
   "SESSION_SECRET",
-  "req.headers.cookie",
-  "req.headers.authorization",
-  "*.password",
-  "*.passwordHash",
-  "*.token",
-  "*.apiKey",
-  "*.api_key",
-  "*.secret",
-  "*.authorization",
-  "*.cookie",
-  "*.databaseUrl",
-  "*.headers.authorization",
-  "*.headers.cookie",
-  "*.*.password",
-  "*.*.token",
-  "*.*.apiKey",
-  "*.*.api_key",
-  "*.*.secret",
-  "*.*.authorization",
-  "*.*.cookie",
+  "REDIS_URL",
+  "REDIS_PASSWORD",
+  // AI provider API keys (.env.example)
+  "OPENROUTER_API_KEY",
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GEMINI_API_KEY",
+  "VLLM_API_KEY",
 ];
 
-function boundAndScrub(value: string, maxLength: number): string {
-  const scrubbed = scrubSecretsInString(value);
-  if (scrubbed.length <= maxLength) {
-    return scrubbed;
+function expandDepthRedactionPaths(keys: readonly string[]): string[] {
+  const paths: string[] = [];
+  for (const key of keys) {
+    paths.push(key, `*.${key}`, `*.*.${key}`);
   }
-  return `${scrubbed.slice(0, maxLength)}…[truncated]`;
+  return paths;
+}
+
+/**
+ * Expanded Pino redaction paths (ADR-09 Decision 3 §3.7, Post-Ticket-08 H1).
+ * Covers cookies (including response `set-cookie`), auth headers, credentials,
+ * tokens, API keys, secrets, DB/Redis URLs, and C2 runtime passwords across
+ * top-level objects and nested objects up to depth 2.
+ */
+export const PINO_REDACT_PATHS: string[] = [
+  ...expandDepthRedactionPaths(REDACTED_LEAF_KEYS),
+  // Response/request cookie header keys containing hyphens (fast-redact bracket syntax)
+  '["set-cookie"]',
+  '*.["set-cookie"]',
+  '*.*.["set-cookie"]',
+  '["Set-Cookie"]',
+  '*.["Set-Cookie"]',
+  '*.*.["Set-Cookie"]',
+  // Structured HTTP request/response header paths
+  "req.headers.cookie",
+  "req.headers.Cookie",
+  "req.headers.authorization",
+  "req.headers.Authorization",
+  'res.headers["set-cookie"]',
+  'res.headers["Set-Cookie"]',
+  "*.headers.cookie",
+  "*.headers.Cookie",
+  "*.headers.authorization",
+  "*.headers.Authorization",
+  '*.headers["set-cookie"]',
+  '*.headers["Set-Cookie"]',
+  "*.*.headers.cookie",
+  "*.*.headers.Cookie",
+  "*.*.headers.authorization",
+  "*.*.headers.Authorization",
+  '*.*.headers["set-cookie"]',
+  '*.*.headers["Set-Cookie"]',
+];
+
+function truncateText(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  return `${value.slice(0, maxLength)}…[truncated]`;
+}
+
+function boundAndScrub(value: string, maxLength: number): string {
+  return truncateText(scrubSecretsInString(value), maxLength);
 }
 
 function scrubStack(stack: string | undefined): string | undefined {
   if (!stack) {
     return undefined;
   }
-  const lines = stack.split(/\r?\n/).slice(0, MAX_STACK_LINES);
-  return lines.map((line) => boundAndScrub(line, MAX_ERROR_MESSAGE_LENGTH)).join("\n");
+  // Scrub full stack before splitting lines so multi-line secrets (e.g. PEM keys) never leak across lines.
+  const scrubbed = scrubSecretsInString(stack);
+  const lines = scrubbed.split(/\r?\n/).slice(0, MAX_STACK_LINES);
+  return lines.map((line) => truncateText(line, MAX_ERROR_MESSAGE_LENGTH)).join("\n");
 }
 
 export interface SafeSerializedError {

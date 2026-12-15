@@ -1,5 +1,6 @@
 import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { PedagogicalPlanContent } from "@ipa/contracts";
 import {
   assembleCanonicalPlanFromAiOutput,
@@ -436,5 +437,325 @@ describe("Secret Scanner & Pino Safe Error Serializer (ADR-09 D3 §3.6–§3.7)"
     expect(output).not.toContain("CONFIDENTIAL_PROMPT_BODY");
     expect(output).toContain("[REDACTED]");
     expect(output).toContain("[REDACTED_SECRET]");
+  });
+
+  it("H1: redacts top-level, depth-1, depth-2 C2/DB/Redis/provider secrets and response set-cookie headers while preserving non-secret diagnostics", () => {
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _enc, cb) {
+        lines.push(chunk.toString("utf8"));
+        cb();
+      },
+    });
+
+    const logger = createAppLogger("info", stream);
+    const syntheticSecrets = {
+      DATABASE_URL: "postgresql://ipa_fake:SyntheticDbOwnerPass001@pg-test:5432/ipa_test",
+      MIGRATION_DATABASE_URL:
+        "postgresql://ipa_fake:SyntheticMigrationPass002@pg-test:5432/ipa_test",
+      API_DATABASE_URL: "postgresql://ipa_api_fake:SyntheticApiDbPass003@pg-test:5432/ipa_test",
+      WORKER_DATABASE_URL:
+        "postgresql://ipa_worker_fake:SyntheticWorkerDbPass004@pg-test:5432/ipa_test",
+      POSTGRES_PASSWORD: "SyntheticPgOwnerPassword005!",
+      POSTGRES_API_PASSWORD: "SyntheticPgApiPassword006!",
+      POSTGRES_WORKER_PASSWORD: "SyntheticPgWorkerPassword007!",
+      SEED_FORMATEUR_PASSWORD: "SyntheticSeedFormateurPass008!",
+      SESSION_SECRET: "SyntheticSessionSecret009_1234567890abcdef",
+      REDIS_URL: "redis://:SyntheticRedisUrlPass010@redis-test:6379",
+      REDIS_PASSWORD: "SyntheticRedisPassword011!",
+      OPENROUTER_API_KEY: "sk-or-v1-synthetic012abcdef1234567890abcdef",
+      OPENAI_API_KEY: "sk-proj-synthetic013abcdef1234567890abcdef",
+      ANTHROPIC_API_KEY: "sk-ant-synthetic014abcdef1234567890abcdef",
+      GEMINI_API_KEY: "AIzaSySynthetic015GeminiKey1234567890abcd",
+      VLLM_API_KEY: "vllm-synthetic016-token-1234567890",
+      setCookie: "ipa_session=SyntheticSetCookieToken017; HttpOnly; SameSite=Lax",
+    };
+
+    logger.info(
+      {
+        requestId: "req-h1-diag-001",
+        statusCode: 200,
+        route: "/api/session-templates",
+        ...syntheticSecrets,
+        "set-cookie": syntheticSecrets.setCookie,
+        env: {
+          MIGRATION_DATABASE_URL: syntheticSecrets.MIGRATION_DATABASE_URL,
+          API_DATABASE_URL: syntheticSecrets.API_DATABASE_URL,
+          WORKER_DATABASE_URL: syntheticSecrets.WORKER_DATABASE_URL,
+          POSTGRES_API_PASSWORD: syntheticSecrets.POSTGRES_API_PASSWORD,
+          POSTGRES_WORKER_PASSWORD: syntheticSecrets.POSTGRES_WORKER_PASSWORD,
+          POSTGRES_PASSWORD: syntheticSecrets.POSTGRES_PASSWORD,
+          SEED_FORMATEUR_PASSWORD: syntheticSecrets.SEED_FORMATEUR_PASSWORD,
+          SESSION_SECRET: syntheticSecrets.SESSION_SECRET,
+          REDIS_URL: syntheticSecrets.REDIS_URL,
+          OPENROUTER_API_KEY: syntheticSecrets.OPENROUTER_API_KEY,
+          OPENAI_API_KEY: syntheticSecrets.OPENAI_API_KEY,
+          ANTHROPIC_API_KEY: syntheticSecrets.ANTHROPIC_API_KEY,
+          GEMINI_API_KEY: syntheticSecrets.GEMINI_API_KEY,
+          VLLM_API_KEY: syntheticSecrets.VLLM_API_KEY,
+          nodeEnv: "test",
+        },
+        nested: {
+          inner: {
+            MIGRATION_DATABASE_URL: syntheticSecrets.MIGRATION_DATABASE_URL,
+            POSTGRES_API_PASSWORD: syntheticSecrets.POSTGRES_API_PASSWORD,
+            POSTGRES_WORKER_PASSWORD: syntheticSecrets.POSTGRES_WORKER_PASSWORD,
+            REDIS_URL: syntheticSecrets.REDIS_URL,
+            VLLM_API_KEY: syntheticSecrets.VLLM_API_KEY,
+            databaseUrl: syntheticSecrets.API_DATABASE_URL,
+            diagLabel: "depth2-visible-ok",
+          },
+          proxy: {
+            headers: {
+              "set-cookie": [syntheticSecrets.setCookie],
+              "Set-Cookie": syntheticSecrets.setCookie,
+              authorization: "Bearer SyntheticNestedAuthToken018",
+              Authorization: "Bearer SyntheticNestedAuthToken019",
+              cookie: "ipa_session=SyntheticNestedCookie020",
+              "content-type": "application/json",
+            },
+          },
+        },
+        res: {
+          statusCode: 201,
+          headers: {
+            "set-cookie": [syntheticSecrets.setCookie],
+            "Set-Cookie": syntheticSecrets.setCookie,
+            "content-type": "application/json; charset=utf-8",
+          },
+        },
+      },
+      "H1 structured redaction check",
+    );
+
+    expect(lines).toHaveLength(1);
+    const rawLine = lines[0]!;
+    const h1LogSchema = z.object({
+      requestId: z.string(),
+      statusCode: z.number(),
+      route: z.string(),
+      DATABASE_URL: z.string(),
+      MIGRATION_DATABASE_URL: z.string(),
+      API_DATABASE_URL: z.string(),
+      WORKER_DATABASE_URL: z.string(),
+      POSTGRES_PASSWORD: z.string(),
+      POSTGRES_API_PASSWORD: z.string(),
+      POSTGRES_WORKER_PASSWORD: z.string(),
+      SEED_FORMATEUR_PASSWORD: z.string(),
+      SESSION_SECRET: z.string(),
+      REDIS_URL: z.string(),
+      REDIS_PASSWORD: z.string(),
+      OPENROUTER_API_KEY: z.string(),
+      OPENAI_API_KEY: z.string(),
+      ANTHROPIC_API_KEY: z.string(),
+      GEMINI_API_KEY: z.string(),
+      VLLM_API_KEY: z.string(),
+      setCookie: z.string(),
+      "set-cookie": z.string(),
+      env: z.object({
+        MIGRATION_DATABASE_URL: z.string(),
+        API_DATABASE_URL: z.string(),
+        WORKER_DATABASE_URL: z.string(),
+        POSTGRES_API_PASSWORD: z.string(),
+        POSTGRES_WORKER_PASSWORD: z.string(),
+        POSTGRES_PASSWORD: z.string(),
+        SEED_FORMATEUR_PASSWORD: z.string(),
+        SESSION_SECRET: z.string(),
+        REDIS_URL: z.string(),
+        OPENROUTER_API_KEY: z.string(),
+        OPENAI_API_KEY: z.string(),
+        ANTHROPIC_API_KEY: z.string(),
+        GEMINI_API_KEY: z.string(),
+        VLLM_API_KEY: z.string(),
+        nodeEnv: z.string(),
+      }),
+      nested: z.object({
+        inner: z.object({
+          MIGRATION_DATABASE_URL: z.string(),
+          POSTGRES_API_PASSWORD: z.string(),
+          POSTGRES_WORKER_PASSWORD: z.string(),
+          REDIS_URL: z.string(),
+          VLLM_API_KEY: z.string(),
+          databaseUrl: z.string(),
+          diagLabel: z.string(),
+        }),
+        proxy: z.object({
+          headers: z.object({
+            "set-cookie": z.string(),
+            "Set-Cookie": z.string(),
+            authorization: z.string(),
+            Authorization: z.string(),
+            cookie: z.string(),
+            "content-type": z.string(),
+          }),
+        }),
+      }),
+      res: z.object({
+        statusCode: z.number(),
+        headers: z.object({
+          "set-cookie": z.string(),
+          "Set-Cookie": z.string(),
+          "content-type": z.string(),
+        }),
+      }),
+    });
+    const parsed = h1LogSchema.parse(JSON.parse(rawLine));
+
+    // Top-level secret keys redacted
+    expect(parsed.DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.MIGRATION_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.API_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.WORKER_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.POSTGRES_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.POSTGRES_API_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.POSTGRES_WORKER_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.SEED_FORMATEUR_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.SESSION_SECRET).toBe("[REDACTED]");
+    expect(parsed.REDIS_URL).toBe("[REDACTED]");
+    expect(parsed.REDIS_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.OPENROUTER_API_KEY).toBe("[REDACTED]");
+    expect(parsed.OPENAI_API_KEY).toBe("[REDACTED]");
+    expect(parsed.ANTHROPIC_API_KEY).toBe("[REDACTED]");
+    expect(parsed.GEMINI_API_KEY).toBe("[REDACTED]");
+    expect(parsed.VLLM_API_KEY).toBe("[REDACTED]");
+    expect(parsed.setCookie).toBe("[REDACTED]");
+    expect(parsed["set-cookie"]).toBe("[REDACTED]");
+
+    // Depth-1 & depth-2 nested secret keys redacted
+    expect(parsed.env.MIGRATION_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.env.API_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.env.WORKER_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.env.POSTGRES_API_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.env.POSTGRES_WORKER_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.env.POSTGRES_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.env.SEED_FORMATEUR_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.env.SESSION_SECRET).toBe("[REDACTED]");
+    expect(parsed.env.REDIS_URL).toBe("[REDACTED]");
+    expect(parsed.env.OPENROUTER_API_KEY).toBe("[REDACTED]");
+    expect(parsed.env.OPENAI_API_KEY).toBe("[REDACTED]");
+    expect(parsed.env.ANTHROPIC_API_KEY).toBe("[REDACTED]");
+    expect(parsed.env.GEMINI_API_KEY).toBe("[REDACTED]");
+    expect(parsed.env.VLLM_API_KEY).toBe("[REDACTED]");
+
+    expect(parsed.nested.inner.MIGRATION_DATABASE_URL).toBe("[REDACTED]");
+    expect(parsed.nested.inner.POSTGRES_API_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.nested.inner.POSTGRES_WORKER_PASSWORD).toBe("[REDACTED]");
+    expect(parsed.nested.inner.REDIS_URL).toBe("[REDACTED]");
+    expect(parsed.nested.inner.VLLM_API_KEY).toBe("[REDACTED]");
+    expect(parsed.nested.inner.databaseUrl).toBe("[REDACTED]");
+    expect(parsed.nested.proxy.headers["set-cookie"]).toBe("[REDACTED]");
+    expect(parsed.nested.proxy.headers["Set-Cookie"]).toBe("[REDACTED]");
+    expect(parsed.nested.proxy.headers.authorization).toBe("[REDACTED]");
+    expect(parsed.nested.proxy.headers.Authorization).toBe("[REDACTED]");
+    expect(parsed.nested.proxy.headers.cookie).toBe("[REDACTED]");
+
+    expect(parsed.res.headers["set-cookie"]).toBe("[REDACTED]");
+    expect(parsed.res.headers["Set-Cookie"]).toBe("[REDACTED]");
+
+    // Negative assertions: ordinary non-secret diagnostic fields remain intact
+    expect(parsed.requestId).toBe("req-h1-diag-001");
+    expect(parsed.statusCode).toBe(200);
+    expect(parsed.route).toBe("/api/session-templates");
+    expect(parsed.env.nodeEnv).toBe("test");
+    expect(parsed.nested.inner.diagLabel).toBe("depth2-visible-ok");
+    expect(parsed.nested.proxy.headers["content-type"]).toBe("application/json");
+    expect(parsed.res.statusCode).toBe(201);
+    expect(parsed.res.headers["content-type"]).toBe("application/json; charset=utf-8");
+
+    // Zero raw secret substrings anywhere in serialized output
+    for (const secretFragment of [
+      "SyntheticDbOwnerPass001",
+      "SyntheticMigrationPass002",
+      "SyntheticApiDbPass003",
+      "SyntheticWorkerDbPass004",
+      "SyntheticPgOwnerPassword005!",
+      "SyntheticPgApiPassword006!",
+      "SyntheticPgWorkerPassword007!",
+      "SyntheticSeedFormateurPass008!",
+      "SyntheticSessionSecret009",
+      "SyntheticRedisUrlPass010",
+      "SyntheticRedisPassword011!",
+      "sk-or-v1-synthetic012",
+      "sk-proj-synthetic013",
+      "sk-ant-synthetic014",
+      "AIzaSySynthetic015",
+      "vllm-synthetic016",
+      "SyntheticSetCookieToken017",
+      "SyntheticNestedAuthToken018",
+      "SyntheticNestedAuthToken019",
+      "SyntheticNestedCookie020",
+    ]) {
+      expect(rawLine).not.toContain(secretFragment);
+    }
+  });
+
+  it("H1: scanner and safeErrSerializer detect & scrub MIGRATION_DATABASE_URL, C2 passwords, password-only Redis URLs, quoted secrets, and full multi-line PEM keys without false positives", () => {
+    const fakeMigrationAssign =
+      "MIGRATION_DATABASE_URL=postgresql://ipa_fake:FakeMigPass111@pg-test:5432/ipa";
+    const fakeApiPassAssign = 'POSTGRES_API_PASSWORD="Fake Api Pass 222 With Spaces"';
+    const fakeWorkerPassAssign = "POSTGRES_WORKER_PASSWORD=FakeWorkerPass333!";
+    const fakeSeedPassAssign = "SEED_FORMATEUR_PASSWORD=FakeSeedPass444!";
+    const fakeVllmAssign = "VLLM_API_KEY=vllm_fake_key_555666777";
+    const fakeRedisPassOnlyUrl = "redis://:FakeRedisOnlyPass666@redis-test:6379/0";
+    const fakeFullPem = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIEvFakePemBodyLineOne777777777777777777777777",
+      "MIIEvFakePemBodyLineTwo888888888888888888888888",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+
+    const scanRes = scanForHighConfidenceSecrets({
+      a: fakeMigrationAssign,
+      b: fakeApiPassAssign,
+      c: fakeWorkerPassAssign,
+      d: fakeSeedPassAssign,
+      e: fakeVllmAssign,
+      f: fakeRedisPassOnlyUrl,
+      g: fakeFullPem,
+    });
+    expect(scanRes.detected).toBe(true);
+    const fields = new Set(scanRes.findings.map((f) => f.fieldPath));
+    expect(fields).toEqual(new Set(["a", "b", "c", "d", "e", "f", "g"]));
+    expect(JSON.stringify(scanRes)).not.toContain("FakeMigPass111");
+    expect(JSON.stringify(scanRes)).not.toContain("Fake Api Pass 222");
+    expect(JSON.stringify(scanRes)).not.toContain("FakeWorkerPass333");
+    expect(JSON.stringify(scanRes)).not.toContain("FakeRedisOnlyPass666");
+    expect(JSON.stringify(scanRes)).not.toContain("MIIEvFakePemBodyLineOne777");
+
+    // Negative assertion: credential-free Redis URL and normal French text produce zero findings
+    const cleanRes = scanForHighConfidenceSecrets({
+      redisHint: "Service local joignable sur redis://redis:6379 en mode hors ligne.",
+      note: "Prévoir 6 postes PC et un contrôle des câbles réseau.",
+    });
+    expect(cleanRes.detected).toBe(false);
+    expect(cleanRes.findings).toEqual([]);
+
+    // Error + cause + stack scrubbing covers all newly added patterns and multi-line PEM bodies
+    const causeErr = new Error(
+      `Cause detail ${fakeWorkerPassAssign} and ${fakeRedisPassOnlyUrl} and ${fakeVllmAssign}`,
+    );
+    const outerErr = new Error(
+      `Bootstrap failed: ${fakeMigrationAssign} ${fakeApiPassAssign} ${fakeSeedPassAssign}\n${fakeFullPem}`,
+      { cause: causeErr },
+    );
+
+    const serialized = safeErrSerializer(outerErr);
+    const serializedJson = JSON.stringify(serialized);
+    for (const secretFragment of [
+      "FakeMigPass111",
+      "Fake Api Pass 222",
+      "With Spaces",
+      "FakeWorkerPass333",
+      "FakeSeedPass444",
+      "vllm_fake_key_555666777",
+      "FakeRedisOnlyPass666",
+      "MIIEvFakePemBodyLineOne777",
+      "MIIEvFakePemBodyLineTwo888",
+    ]) {
+      expect(serializedJson).not.toContain(secretFragment);
+    }
+    expect(serialized.message).toContain("Bootstrap failed:");
+    expect(serialized.cause?.message).toContain("Cause detail");
+    expect(scrubSecretsInString(fakeFullPem)).toBe("[REDACTED_SECRET]");
   });
 });

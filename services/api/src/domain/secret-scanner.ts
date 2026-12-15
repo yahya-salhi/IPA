@@ -33,12 +33,13 @@ interface SecretPatternRule {
 const SECRET_PATTERN_RULES: readonly SecretPatternRule[] = [
   {
     category: "pem_private_key",
-    pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
+    pattern:
+      /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----(?:(?:\r?\n[A-Za-z0-9+/= \t]+)+(?:\r?\n-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?|\r?\n-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?/g,
   },
   {
     category: "connection_string_credentials",
     pattern:
-      /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/[^:\s/@"']+:[^@\s"']+@[^\s"']+/gi,
+      /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/[^:\s/@"']*:[^@\s"']+@[^\s"']+/gi,
   },
   {
     category: "provider_api_key",
@@ -58,7 +59,7 @@ const SECRET_PATTERN_RULES: readonly SecretPatternRule[] = [
   {
     category: "env_secret_assignment",
     pattern:
-      /\b(?:SESSION_SECRET|OPENROUTER_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|API_KEY|API_SECRET|PRIVATE_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|DATABASE_URL|API_DATABASE_URL|WORKER_DATABASE_URL|MIGRATE_DATABASE_URL|POSTGRES_PASSWORD)\s*[:=]\s*["']?[^\s"']{8,}["']?/gi,
+      /\b(?:SESSION_SECRET|OPENROUTER_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|VLLM_API_KEY|API_KEY|API_SECRET|PRIVATE_KEY|ACCESS_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|DATABASE_URL|MIGRATION_DATABASE_URL|API_DATABASE_URL|WORKER_DATABASE_URL|POSTGRES_PASSWORD|POSTGRES_API_PASSWORD|POSTGRES_WORKER_PASSWORD|SEED_FORMATEUR_PASSWORD|REDIS_PASSWORD)\s*[:=]\s*(?:"[^"\r\n]{8,}"|'[^'\r\n]{8,}'|[^\s"']{8,})/gi,
   },
 ];
 
