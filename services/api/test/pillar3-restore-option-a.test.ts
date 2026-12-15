@@ -88,10 +88,15 @@ $psqlQuery = {
 }
 `;
   try {
+    const psBinary = process.platform === "win32" ? "powershell.exe" : "pwsh";
     const stdout = execFileSync(
-      "powershell.exe",
+      psBinary,
       ["-NoProfile", "-NonInteractive", "-Command", `${preamble}\n${body}`],
-      { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+      {
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, NO_COLOR: "1" },
+      },
     );
     return { ok: true, stdout, stderr: "" };
   } catch (err) {

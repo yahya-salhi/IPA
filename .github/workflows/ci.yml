@@ -1,0 +1,146 @@
+name: IPA Deterministic Offline CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+      - "feature/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  layer1:
+    name: Layer 1 — Pure Unit & Static Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AI_ALLOW_CLOUD_PROVIDERS: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Node dependencies (frozen lockfile)
+        run: npm ci
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          enable-cache: true
+
+      - name: Sync Python dev environment (frozen uv.lock)
+        working-directory: services/ai-engine
+        run: uv sync --frozen
+
+      - name: Run Layer 1 (authoritative shared target)
+        run: npm run ci:layer1
+
+  layer2:
+    name: Layer 2 — PostgreSQL 17 Integration, Triggers, Privileges & Pillars
+    needs: layer1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AI_PROVIDER: mock
+      AI_ALLOW_CLOUD_PROVIDERS: "false"
+      AI_ENVIRONMENT: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Node dependencies (frozen lockfile)
+        run: npm ci
+
+      - name: Verify Docker runtime and pwsh availability
+        run: |
+          docker info --format "Docker Engine {{.ServerVersion}}"
+          pwsh --version
+
+      - name: Pre-pull pinned PostgreSQL 17 + pgvector image
+        run: docker pull pgvector/pgvector:0.8.0-pg17
+
+      - name: Run Layer 2 (authoritative shared target)
+        run: npm run ci:layer2
+
+  layer3:
+    name: Layer 3 — API/Worker E2E, Real Redis/BullMQ & Security/Redaction
+    needs: layer2
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AI_PROVIDER: mock
+      AI_ALLOW_CLOUD_PROVIDERS: "false"
+      AI_ENVIRONMENT: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Node dependencies (frozen lockfile)
+        run: npm ci
+
+      - name: Verify Docker runtime availability
+        run: docker info --format "Docker Engine {{.ServerVersion}}"
+
+      - name: Pre-pull pinned PostgreSQL 17 and Redis 7 images
+        run: |
+          docker pull pgvector/pgvector:0.8.0-pg17
+          docker pull redis:7-alpine
+
+      - name: Run Layer 3 (authoritative shared target)
+        run: npm run ci:layer3
+
+  layer4:
+    name: Layer 4 — React UI Tests & Production Build Verification
+    needs: layer3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AI_PROVIDER: mock
+      AI_ALLOW_CLOUD_PROVIDERS: "false"
+      AI_ENVIRONMENT: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Node dependencies (frozen lockfile)
+        run: npm ci
+
+      - name: Run Layer 4 (authoritative shared target)
+        run: npm run ci:layer4

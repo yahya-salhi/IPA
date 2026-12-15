@@ -15,7 +15,9 @@
     "db:seed": "node dist/scripts/seed.js",
     "db:migrate-service": "node dist/scripts/run-migrate-service.js",
     "test": "vitest run",
-    "test:unit": "vitest run --config vitest.unit.config.ts"
+    "test:unit": "vitest run --config vitest.unit.config.ts",
+    "test:layer2": "vitest run --config vitest.layer2.config.ts",
+    "test:layer3": "vitest run --config vitest.layer3.config.ts"
   },
   "dependencies": {
     "@ipa/contracts": "*",

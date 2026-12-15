@@ -18,6 +18,11 @@
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "ci:layer1": "node infra/scripts/run-ci-layer.mjs layer1",
+    "ci:layer2": "node infra/scripts/run-ci-layer.mjs layer2",
+    "ci:layer3": "node infra/scripts/run-ci-layer.mjs layer3",
+    "ci:layer4": "node infra/scripts/run-ci-layer.mjs layer4",
+    "ci": "node infra/scripts/run-ci-layer.mjs all"
   }
 }
