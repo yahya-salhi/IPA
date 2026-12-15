@@ -36,9 +36,9 @@ export interface SourceCategoryMeta {
 export const SOURCE_CATEGORY_META: readonly SourceCategoryMeta[] = [
   {
     category: "pdm",
-    shortLabel: "PDM",
-    compactCode: "PDM",
-    label: "Programme d'Études / PDM",
+    shortLabel: "Programme d'études",
+    compactCode: "PE",
+    label: "Programme d'études",
     description:
       "Programme officiel : structure modulaire, séquences, volumes horaires officiels et compétences.",
   },
@@ -67,7 +67,7 @@ export const RECONCILIATION_STATUS_LABELS: Record<ModuleReconciliationStatus, st
 };
 
 export const OCCURRENCE_KIND_LABELS: Record<ModuleOccurrenceKind, string> = {
-  pdm_definition: "Définition officielle (PDM)",
+  pdm_definition: "Définition officielle (Programme d'études)",
   gp_presentation: "Fiche de présentation (GP)",
   gp_planning: "Tableau pédagogique (GP)",
   ge_analysis: "Analyse du programme (GE)",

@@ -10,6 +10,7 @@ import type {
   Subject,
 } from "@ipa/contracts";
 import { CurriculumStudioPage } from "../src/features/curriculum/CurriculumStudioPage";
+import { SourceCoveragePills } from "../src/features/curriculum/ProvenanceBadge";
 
 const SUBJECT_ID = "11111111-1111-4111-8111-111111111111";
 const PDM_DOC_ID = "22222222-2222-4222-8222-222222222222";
@@ -656,7 +657,7 @@ describe("CurriculumStudioPage", () => {
     expect(historySelect.options[1]?.textContent).toContain("v1 · Remplacée");
   });
 
-  it("affiche la couverture PDM/GP/GE, les statuts de réconciliation, la provenance par champ, les occurrences et le Cas E non rattaché", async () => {
+  it("affiche la couverture Programme d'études / GP / GE, les statuts de réconciliation, la provenance par champ, les occurrences et le Cas E non rattaché", async () => {
     const GE_DOC_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
     const GE_VER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
     const GE_REF = { documentId: GE_DOC_ID, documentVersionId: GE_VER_ID, location: "page 13" };
@@ -851,6 +852,20 @@ describe("CurriculumStudioPage", () => {
     expect(within(sidebar).getByText("Numéros non identifiés (1)")).toBeInTheDocument();
 
     const detail = screen.getByLabelText("Détail du module sélectionné");
+    const coverageGroup = within(detail).getByRole("group", {
+      name: "Couverture des sources officielles",
+    });
+    expect(within(coverageGroup).getByText("PE")).toHaveAttribute("aria-hidden", "true");
+    expect(within(coverageGroup).getByText("GP")).toHaveAttribute("aria-hidden", "true");
+    expect(within(coverageGroup).getByText("GE")).toHaveAttribute("aria-hidden", "true");
+    expect(within(coverageGroup).getByText("Programme d'études : présent")).toBeInTheDocument();
+    expect(within(coverageGroup).getByText("Guide Pédagogique : présent")).toBeInTheDocument();
+    expect(within(coverageGroup).getByText("Guide d'Évaluation : présent")).toBeInTheDocument();
+    expect(within(coverageGroup).getByTitle("Programme d'études : présent")).not.toHaveAttribute(
+      "tabindex",
+    );
+    expect(within(sidebar).getByText("Guide d'Évaluation : absent")).toBeInTheDocument();
+
     expect(within(detail).getByText("Corrigé par le Formateur")).toBeInTheDocument();
     expect(within(detail).getByText("1. Caractériser la fonction de travail.")).toBeInTheDocument();
     expect(within(detail).getByText("2 h")).toBeInTheDocument();
@@ -862,7 +877,7 @@ describe("CurriculumStudioPage", () => {
     await user.click(
       within(detail).getByRole("button", { name: /Inspecter les occurrences par source \(3\)/i }),
     );
-    expect(within(detail).getByText("Définition officielle (PDM)")).toBeInTheDocument();
+    expect(within(detail).getByText("Définition officielle (Programme d'études)")).toBeInTheDocument();
     expect(within(detail).getByText("Fiche de présentation (GP)")).toBeInTheDocument();
     expect(within(detail).getByText("Analyse du programme (GE)")).toBeInTheDocument();
 
@@ -946,5 +961,19 @@ describe("CurriculumStudioPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/remplacement de source/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Approuver officiellement v1/i })).toBeDisabled();
+  });
+
+  it("M1/L1: SourceCoveragePills expose PE/GP/GE visuellement et les libellés complets présent/absent sans survol ni focus", () => {
+    render(<SourceCoveragePills coverage={["guide_pedagogique"]} />);
+
+    const group = screen.getByRole("group", { name: "Couverture des sources officielles" });
+    expect(within(group).getByText("PE")).toHaveAttribute("aria-hidden", "true");
+    expect(within(group).getByText("GP")).toHaveAttribute("aria-hidden", "true");
+    expect(within(group).getByText("GE")).toHaveAttribute("aria-hidden", "true");
+    expect(within(group).getByText("Programme d'études : absent")).toBeInTheDocument();
+    expect(within(group).getByText("Guide Pédagogique : présent")).toBeInTheDocument();
+    expect(within(group).getByText("Guide d'Évaluation : absent")).toBeInTheDocument();
+    expect(within(group).getByTitle("Programme d'études : absent")).not.toHaveAttribute("tabindex");
+    expect(within(group).queryByText(/\bPDM\b/)).not.toBeInTheDocument();
   });
 });

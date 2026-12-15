@@ -363,8 +363,8 @@ export function SubjectFormPage() {
                   className={`${inputClasses} tabular-nums`}
                 />
                 <p className="mt-1 text-xs text-text-muted">
-                  Prévision Formateur (1 à 999 h) — distincte du total officiel extrait du PDM
-                  (D-15).
+                  Prévision Formateur (1 à 999 h) — distincte du total officiel extrait du Programme
+                  d&apos;études (D-15).
                 </p>
                 {errors.plannedHours ? (
                   <p className={errorTextClasses}>{errors.plannedHours.message}</p>
@@ -428,7 +428,7 @@ export function SubjectFormPage() {
             <p className="text-xs text-text-muted">
               {isEdit
                 ? "Les modifications sont journalisées dans l'historique d'audit."
-                : "Après création, ouvrez le Studio Curriculum pour déposer PDM, GP et GE."}
+                : "Après création, ouvrez le Studio Curriculum pour déposer le Programme d'études, le Guide Pédagogique et le Guide d'Évaluation."}
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <button
@@ -532,7 +532,7 @@ export function SubjectFormPage() {
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-[11px] font-semibold text-text-muted">
                   2
                 </span>
-                <span>Déposer PDM, Guide Pédagogique & Guide d'Évaluation</span>
+                <span>Déposer Programme d&apos;études, Guide Pédagogique &amp; Guide d&apos;Évaluation</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-[11px] font-semibold text-text-muted">

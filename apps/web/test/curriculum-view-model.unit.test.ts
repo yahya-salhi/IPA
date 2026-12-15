@@ -6,6 +6,8 @@ import type {
   ProvenanceReference,
 } from "@ipa/contracts";
 import {
+  OCCURRENCE_KIND_LABELS,
+  SOURCE_CATEGORY_META,
   canApproveVersion,
   deriveModuleReconciliationStatus,
   isBlockingIssueOpen,
@@ -199,5 +201,33 @@ describe("curriculum-view-model", () => {
     expect(summary.modulesWithMissingHoursCount).toBe(1);
     expect(deriveModuleReconciliationStatus(proposal.modules[0]!, 0, [])).toBe("confirmed");
     expect(deriveModuleReconciliationStatus(proposal.modules[1]!, 1, [])).toBe("conflict");
+  });
+
+  it("H3: maps internal pdm category and pdm_definition to Programme d'études and compact code PE (preserving GP/GE)", () => {
+    const pdmMeta = SOURCE_CATEGORY_META.find((meta) => meta.category === "pdm");
+    const gpMeta = SOURCE_CATEGORY_META.find((meta) => meta.category === "guide_pedagogique");
+    const geMeta = SOURCE_CATEGORY_META.find((meta) => meta.category === "guide_evaluation");
+
+    expect(pdmMeta).toBeDefined();
+    expect(pdmMeta?.label).toBe("Programme d'études");
+    expect(pdmMeta?.shortLabel).toBe("Programme d'études");
+    expect(pdmMeta?.compactCode).toBe("PE");
+    expect(gpMeta?.compactCode).toBe("GP");
+    expect(geMeta?.compactCode).toBe("GE");
+
+    expect(OCCURRENCE_KIND_LABELS.pdm_definition).toBe(
+      "Définition officielle (Programme d'études)",
+    );
+
+    // Internal keys preserved while user-facing labels never expose PDM
+    expect(Object.keys(OCCURRENCE_KIND_LABELS)).toContain("pdm_definition");
+    for (const meta of SOURCE_CATEGORY_META) {
+      expect(meta.label).not.toMatch(/\bPDM\b/);
+      expect(meta.shortLabel).not.toMatch(/\bPDM\b/);
+      expect(meta.compactCode).not.toMatch(/\bPDM\b/);
+    }
+    for (const label of Object.values(OCCURRENCE_KIND_LABELS)) {
+      expect(label).not.toMatch(/\bPDM\b/);
+    }
   });
 });

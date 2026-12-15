@@ -615,10 +615,15 @@ describe("Ticket 08 Slice 5B — SessionPlanStudioPage (/formateur/sessions/:ses
     await user.click(screen.getByRole("button", { name: /^Version v2\b/i }));
     expect(await screen.findByText("[Proposition IA — Modifiée]")).toBeInTheDocument();
 
-    // Layer A provenance drawer shows mandatory disclaimer & NO_MODEL_CITATIONS_PROVIDED
+    // H3 L1: rendered editor competency anchor uses official Programme d'études notation (never PDM)
+    expect(screen.getByText("[Programme d'études : C1.1]")).toBeInTheDocument();
+
+    // Layer A provenance drawer shows mandatory disclaimer, canonical Programme d'études label & NO_MODEL_CITATIONS_PROVIDED
     const provenanceRegion = screen.getByRole("region", {
       name: /Provenance initiale de la génération IA/i,
     });
+    expect(within(provenanceRegion).getAllByText("Programme d'études")).toHaveLength(2);
+    expect(within(provenanceRegion).queryByText(/\bPDM\b/)).not.toBeInTheDocument();
     expect(
       within(provenanceRegion).getByText(/Cette provenance décrit exclusivement la génération IA initiale/i),
     ).toBeInTheDocument();

@@ -1009,7 +1009,7 @@ export function PedagogicalPlanEditor({
                     />
                     <span className="space-y-0.5">
                       <span className="inline-flex items-center rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text-primary">
-                        [PDM: {comp.code}]
+                        [Programme d&apos;études : {comp.code}]
                       </span>
                       <span className="block text-text-secondary">{comp.description}</span>
                     </span>

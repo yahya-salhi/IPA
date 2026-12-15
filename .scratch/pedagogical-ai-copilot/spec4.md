@@ -536,7 +536,7 @@ Avoid a single opaque learner score or permanent red/yellow/green label.
 
 ## 5.8 UX principles
 
-- French-first interface; preserve domain terms such as Formateur, Apprenant, PDM, TP, EFM, and séance.
+- French-first interface; preserve domain terms such as Formateur, Apprenant, Programme d'études (internal enum code `pdm`, compact UI code `PE`; never expose `PDM` as a French name or synonym per §3.1), Guide Pédagogique (`GP`), Guide d'Évaluation (`GE`), TP, EFM, and séance.
 - Responsive, but desktop-first for Formateur workflows.
 - Clear states: draft, in review, approved, published, rejected, failed.
 - Every AI-generated artefact visibly indicates it is AI-assisted and unapproved until accepted.

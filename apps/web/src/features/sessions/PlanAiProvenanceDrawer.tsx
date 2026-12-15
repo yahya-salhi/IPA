@@ -157,7 +157,7 @@ export function PlanAiProvenanceDrawer({
         </h3>
         <ul className="grid grid-cols-1 gap-1.5 text-xs">
           <li className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface-secondary/30 px-2.5 py-1.5">
-            <span className="font-medium text-text-primary">Programme d&apos;études (PDM)</span>
+            <span className="font-medium text-text-primary">{SOURCE_CATEGORY_LABELS.pdm}</span>
             <span className="font-mono text-[11px] text-text-secondary">
               {RETRIEVAL_BUCKET_STATUS_LABELS[provenance.retrievalBucketStatuses.pdm]}
             </span>

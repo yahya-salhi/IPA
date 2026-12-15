@@ -65,7 +65,7 @@ function ConflictResolutionForm({
           id={`issue-decision-${issueId}`}
           type="text"
           disabled={disabled || isBusy}
-          placeholder="Ex. : Le PDM officiel fait foi sur ce point."
+          placeholder="Ex. : Le Programme d'études officiel fait foi sur ce point."
           value={decision}
           onChange={(event) => setDecision(event.target.value)}
           className="h-9 flex-1 rounded-md border border-border bg-surface px-3 text-xs text-text-primary placeholder:text-text-muted outline-none focus:border-transparent focus:ring-2 focus:ring-primary-cobalt disabled:bg-surface-secondary"

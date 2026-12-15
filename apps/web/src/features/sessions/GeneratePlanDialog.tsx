@@ -425,7 +425,7 @@ export function GeneratePlanDialog({
               </span>
               <span className="block text-text-muted">
                 Les enrichissements complètent la planification tout en restant strictement séparés
-                des exigences officielles du PDM.
+                des exigences officielles du Programme d&apos;études.
               </span>
             </span>
           </label>

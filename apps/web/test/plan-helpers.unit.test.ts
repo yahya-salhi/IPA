@@ -7,6 +7,9 @@ import type {
 } from "@ipa/contracts";
 import { computeClientPlanComparison } from "../src/features/sessions/plan-client-diff";
 import {
+  LAYER_B_WARNING_CODE_LABELS,
+  OBJECTIVE_CLASSIFICATION_LABELS,
+  SOURCE_CATEGORY_LABELS,
   computeTotalActivityMinutes,
   formatDurationMinutes,
   groupRequiredWarningAcknowledgements,
@@ -353,6 +356,29 @@ describe("Ticket 08 Slice 5A — plan-view-model pure helpers", () => {
     expect(formatDurationMinutes(45)).toBe("45 min");
     expect(formatDurationMinutes(120)).toBe("2 h");
     expect(formatDurationMinutes(95)).toBe("1 h 35");
+  });
+
+  it("H3: maps internal pdm identifiers to Programme d'études without exposing PDM in user-facing labels", () => {
+    expect(SOURCE_CATEGORY_LABELS.pdm).toBe("Programme d'études");
+    expect(SOURCE_CATEGORY_LABELS.guide_pedagogique).toBe("Guide Pédagogique");
+    expect(SOURCE_CATEGORY_LABELS.guide_evaluation).toBe("Guide d'Évaluation");
+    expect(OBJECTIVE_CLASSIFICATION_LABELS.officially_derived).toBe(
+      "Dérivé du Programme d'études",
+    );
+    expect(LAYER_B_WARNING_CODE_LABELS.PDM_SOURCE_NOT_PROVIDED).toBe(
+      "Programme d'études non fourni lors de la vérification",
+    );
+
+    // Internal enum/warning keys remain intact while user-facing display values never expose PDM
+    expect(Object.keys(SOURCE_CATEGORY_LABELS)).toContain("pdm");
+    expect(Object.keys(LAYER_B_WARNING_CODE_LABELS)).toContain("PDM_SOURCE_NOT_PROVIDED");
+    for (const label of [
+      ...Object.values(SOURCE_CATEGORY_LABELS),
+      ...Object.values(OBJECTIVE_CLASSIFICATION_LABELS),
+      ...Object.values(LAYER_B_WARNING_CODE_LABELS),
+    ]) {
+      expect(label).not.toMatch(/\bPDM\b/);
+    }
   });
 });
 

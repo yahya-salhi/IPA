@@ -239,7 +239,7 @@ export const LAYER_B_WARNING_CODE_LABELS: Record<LayerBAcknowledgeableWarningCod
   PRACTICAL_RESOURCES_MISSING: "Ressources pratiques manquantes pour une séance pratique/mixte",
   SAFETY_INSTRUCTIONS_MISSING: "Consignes de sécurité absentes pour une séance pratique/mixte",
   OFFICIAL_DURATION_DEVIATION: "Écart avec la durée de référence officielle de la séance",
-  PDM_SOURCE_NOT_PROVIDED: "Programme d'études (PDM) non fourni lors de la vérification",
+  PDM_SOURCE_NOT_PROVIDED: "Programme d'études non fourni lors de la vérification",
   GUIDE_EVALUATION_NOT_AVAILABLE: "Guide d'Évaluation indisponible dans les sources approuvées",
   GUIDE_PEDAGOGIQUE_NOT_AVAILABLE: "Guide Pédagogique indisponible dans les sources approuvées",
   OBJECTIVE_CLASSIFICATION_DOWNGRADED:
@@ -315,7 +315,7 @@ export const CREATION_MODE_LABELS: Record<PlanCreationMode, string> = {
 
 export const OBJECTIVE_CLASSIFICATION_LABELS: Record<PlanObjectiveClassification, string> = {
   official_requirement: "Exigence officielle",
-  officially_derived: "Dérivé du PDM",
+  officially_derived: "Dérivé du Programme d'études",
   instructor_defined: "Défini par le Formateur",
 };
 
@@ -355,7 +355,7 @@ export const ASSESSMENT_METHOD_LABELS: Record<PlanAssessmentMethod, string> = {
 };
 
 export const SOURCE_CATEGORY_LABELS: Record<SourceCategory, string> = {
-  pdm: "Programme d'études (PDM)",
+  pdm: "Programme d'études",
   guide_pedagogique: "Guide Pédagogique",
   guide_evaluation: "Guide d'Évaluation",
 };

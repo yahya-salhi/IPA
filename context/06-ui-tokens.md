@@ -169,11 +169,11 @@ Statuses are computed from versioned, configurable rules against the Guide d'Év
 
 ### 4. Curriculum Anchor Badges (`font-mono`)
 
-Official PDM and Guide references rendered beside objectives, exercises, and slides:
+Official Programme d'études (internal code `pdm`, compact UI code `PE`) and Guide (`GP` / `GE`) references rendered beside objectives, exercises, and slides:
 
 ```tsx
 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-surface-secondary border border-border text-xs font-mono text-text-secondary">
-  [PDM: Compétence 03.1]
+  [Programme d'études : Compétence 03.1]
 </span>
 ```
 
@@ -188,7 +188,7 @@ Official PDM and Guide references rendered beside objectives, exercises, and sli
 | **Subheading** | `font-sans` | `15px` (`text-base`)| `500` (Medium) | `normal` | Sub-blocks & exercise labels |
 | **Body / Lessons** | `font-sans` | `14px` (`text-sm`) | `400` (Regular) | `normal` | Lesson descriptions, objectives, slides |
 | **Captions / Meta** | `font-sans` | `12px` (`text-xs`) | `500` (Medium) | `normal` | Timestamps, durations, helper text |
-| **Code & Citations** | `font-mono` | `13px` (`text-xs`) | `400` / `500` | `normal` | Starter code, demo scripts, PDM codes |
+| **Code & Citations** | `font-mono` | `13px` (`text-xs`) | `400` / `500` | `normal` | Starter code, demo scripts, Programme d'études codes |
 
 ---
 
